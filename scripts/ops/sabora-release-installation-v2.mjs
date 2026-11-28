@@ -7,6 +7,7 @@ import {CONTROLLER_PATHS as P,CONTROLLER_TOOLS} from './sabora-release-installat
 import {protectedBytes,trustedDirectory,sha256,exactKeys,releaseStop as stop} from './sabora-release-protected-store.mjs';
 import {SABORA_RELEASE_SCOPE,stableStringify} from '../ci/sabora-release-governor.mjs';
 import {genesisSourceSha} from './sabora-release-sql-genesis.mjs';
+import {assertH1DeltaBinding} from './sabora-release-sql-delta.mjs';
 
 const HASH=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 const read=path=>protectedBytes(path,{maxBytes:4*1024*1024});
@@ -130,6 +131,7 @@ export function verifyControllerInstallationV2({environment='production'}={}){
  const required=['schema','environment','expected','compose','networkPolicy',
   'reservationSha256','runtimeEnvSha256','mountHashes','tls','alert','quotaBytes','sqlGenesisSha256'];
  if(Object.hasOwn(config,'sqlGenesisBinding'))required.push('sqlGenesisBinding');
+ if(Object.hasOwn(config,'sqlDelta')){required.push('sqlDelta');assertH1DeltaBinding(config.sqlDelta);}
  if(!exactKeys(config,required)||config.schema!=='sabora-controller-config/v2'||
   config.environment!==environment||
   !exactKeys(config.compose,['operational','web'])||

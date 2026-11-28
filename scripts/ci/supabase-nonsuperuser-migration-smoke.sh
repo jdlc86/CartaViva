@@ -372,8 +372,27 @@ JS
 echo 'sabora_s51_nonsuperuser_atomic_ledger_verified'
 # S55 applies the candidate delta only to this disposable copy after the
 # exact genesis ledger and the restricted runtime fixtures were verified.
-docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
- < docs/security/sql-candidates/h6_grouped_dispatch_without_stripe_pg17.sql
+# Execute the same pinned offline SQL in one session; every original COMMIT
+# records its own delta row. The original 103-row ledger remains untouched.
+delta_sql="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.sql"
+delta_log="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.log"
+node scripts/ops/sabora-s55-h1-delta.mjs > "$delta_sql"
+docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
+ < "$delta_sql" > "$delta_log"
+node --input-type=module -e '
+ import {readFileSync} from "node:fs";
+ import {verifyAppliedH1DeltaLedger} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+ process.stdout.write("sabora_h1_delta_ledger_sha256:"+verifyAppliedH1DeltaLedger(readFileSync(process.argv[1],"utf8")).appliedLedgerSha256+"\n");
+' "$delta_log"
+if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
+ < "$delta_sql" > "$delta_log" 2>&1; then
+ echo 'sabora_h1_delta_replay_not_denied' >&2; exit 1
+fi
+grep -F 'sabora_h1_delta_already_started' "$delta_log" >/dev/null
+rm -f "$delta_sql" "$delta_log"
+[[ "$(docker exec "$container" psql -X -Atq -U "$operator" -d "$database" -c \
+ 'SELECT (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103 AND (SELECT count(*) FROM sabora_migration_meta.applied_h1_delta)=14')" == t ]]
+echo 'sabora_h1_delta_replay_denied_genesis_preserved'
 [[ "$(docker exec "$container" psql -X -U "$operator" -d "$database" -Atqc "
  SELECT NOT pg_has_role(current_user,'sabora_h6_fn_owner','SET')
  AND NOT has_schema_privilege('sabora_h6_fn_owner','sabora','CREATE')
@@ -390,8 +409,6 @@ docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$da
   'sabora.request_h6_dispatch_without_stripe_candidate(uuid)'::regprocedure
  )")" == t ]] || exit 1
 echo 'sabora_s55_dispatch_delta_nonsuperuser_verified'
-docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
- < docs/security/sql-candidates/table_change_response_window_pg17.sql
 [[ "$(docker exec "$container" psql -X -U "$operator" -d "$database" -Atqc "
  SELECT NOT pg_has_role(current_user,'sabora_m3_management_fn_owner','SET')
  AND NOT has_schema_privilege('sabora_m3_management_fn_owner','sabora','CREATE')
@@ -406,8 +423,6 @@ docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$da
  FROM pg_proc p WHERE p.oid='sabora.table_change_window_m3_candidate(jsonb,integer,integer)'::regprocedure
  ")" == t ]] || exit 1
 echo 'sabora_s55_table_change_window_delta_nonsuperuser_verified'
-docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
- < docs/security/sql-candidates/h6_dispatch_board_snapshot_pg17.sql
 [[ "$(docker exec "$container" psql -X -U "$operator" -d "$database" -Atqc "
  SELECT NOT pg_has_role(current_user,'sabora_order_operations_fn_owner','SET')
  AND NOT pg_has_role(current_user,'sabora_h6_fn_owner','SET')
@@ -425,14 +440,6 @@ docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$da
   'sabora.read_order_operations_dispatch_board_h6_candidate(text,text,uuid,text,text,bigint,uuid,integer,integer,bigint,bigint,text)'::regprocedure
  ")" == t ]] || exit 1
 echo 'sabora_s55_dispatch_board_snapshot_nonsuperuser_verified'
-for identity_overlay in staff_root_bootstrap staff_first_admin_bootstrap \
- staff_invitation_outbox_schema staff_invitation_custody staff_invitation_custody_restricted \
- staff_invitation_dispatch_envelope staff_invitation_directory_outbox staff_invitation_worker staff_first_admin_durable \
- staff_root_recovery; do
-  echo "sabora_identity_delta_installing:$identity_overlay"
-  docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
-   < "docs/security/sql-candidates/${identity_overlay}_pg17.sql"
-done
 [[ "$(docker exec "$container" psql -X -U "$operator" -d "$database" -Atqc "
  WITH owners AS (SELECT oid,rolname,rolcanlogin,rolsuper,rolbypassrls FROM pg_catalog.pg_roles
   WHERE rolname IN ('sabora_root_bootstrap_fn_owner','sabora_root_recovery_fn_owner',
@@ -451,8 +458,6 @@ done
  FROM owners
  ")" == t ]] || exit 1
 echo 'sabora_s55_identity_delta_nonsuperuser_verified'
-docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
- < docs/security/sql-candidates/floor_web_push_pg17.sql
 [[ "$(docker exec "$container" psql -X -U "$operator" -d "$database" -Atqc "
  SELECT count(*)=6 AND bool_and(p.prosecdef AND NOT pg_has_role(current_user,r.oid,'SET')
   AND NOT has_schema_privilege(r.oid,'sabora','CREATE')

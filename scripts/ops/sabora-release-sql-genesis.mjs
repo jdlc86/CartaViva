@@ -2,6 +2,7 @@ import {join} from 'node:path';
 import {readdirSync,lstatSync} from 'node:fs';
 import {durableExclusive,exactKeys,protectedBytes,releaseStop as stop,sha256} from './sabora-release-protected-store.mjs';
 import {SABORA_RELEASE_SCOPE,stableStringify} from '../ci/sabora-release-governor.mjs';
+import {verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
 
 export const GENESIS_PROJECT_ID='byhvmumqivmunkmomhup';
 const RESULT_FIELDS=['schema','repository','projectId','sourceSha','database','postgresMajor',
@@ -59,7 +60,7 @@ export function verifyGenesisSqlResult(bytes,{releaseSha,expected,resultSha256,b
     Date.parse(result.completedAt)>now)
   stop('v2_sql_result_chronology');
  return Object.freeze({sqlSourceSha:sourceSha,sqlResultSha256:resultSha256,catalogSha256:result.catalogSha256,
-  migrationTreeSha256:migration.manifestSha256,appliedLedgerSha256:result.appliedLedgerSha256,
+  migrationTreeSha256:migration.manifestSha256,appliedLedgerSha256:result.appliedLedgerSha256,completedAt:result.completedAt,
   backupPerformed:false,restorePerformed:false,realUsersAllowed:false});
 }
 
@@ -68,7 +69,8 @@ export function verifyGenesisSqlResult(bytes,{releaseSha,expected,resultSha256,b
 export function createV2GenesisGate({config,receipt,ledger,paths}){
  const marker=join(paths.state,'genesis-exception-consumed.json');
  const identity=stableStringify({schema:'sabora-genesis-exception-use/v1',releaseSha:receipt.releaseSha,
-  authorizationId:receipt.authorizationId,sqlResultSha256:config.sqlGenesisSha256});
+  authorizationId:receipt.authorizationId,sqlResultSha256:config.sqlGenesisSha256,
+  ...(config.sqlDelta?{sqlDeltaResultSha256:config.sqlDelta.resultSha256}:{})});
  let claimed=false;
  const verify=()=>{
   if(claimed){
@@ -90,8 +92,14 @@ export function createV2GenesisGate({config,receipt,ledger,paths}){
   let bytes;
   try{bytes=protectedBytes(file,{privateFile:true});}
   catch(error){if(error.code==='ENOENT')stop('v2_sql_result_missing');throw error;}
-  return verifyGenesisSqlResult(bytes,{releaseSha:receipt.releaseSha,expected:config.expected,
+  const proof=verifyGenesisSqlResult(bytes,{releaseSha:receipt.releaseSha,expected:config.expected,
    resultSha256:config.sqlGenesisSha256,binding});
+  if(config.sqlDelta===undefined)return proof;
+  let delta;
+  try{delta=protectedBytes(join(paths.evidence,'sql-h1-delta-'+receipt.releaseSha+'.json'),{privateFile:true});}
+  catch(error){if(error.code==='ENOENT')stop('v2_h1_delta_result_missing');throw error;}
+  return Object.freeze({...proof,delta:verifyH1DeltaResult(delta,{sha:receipt.releaseSha,
+   expected:config.expected,genesis:proof,binding:config.sqlDelta})});
  };
  return {verify,claim(){
   const proof=verify();
