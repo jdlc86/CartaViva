@@ -35,7 +35,9 @@ export async function preflightStaffRestrictedIdentity({pool,role,routines,table
    r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication) AS restricted,
    has_schema_privilege(current_user,'sabora','USAGE') AND NOT has_schema_privilege(current_user,'sabora','CREATE')
     AND NOT has_database_privilege(current_user,current_database(),'CREATE') AS schema_safe,
-   NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid) AS no_memberships,
+   NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
+    WHERE (membership.member=r.oid OR membership.roleid=r.oid)
+     AND NOT (membership.roleid=r.oid AND (${CV005_BOOTSTRAP_GRANT}))) AS no_memberships,
    NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='sabora' AND c.relkind IN('r','p','v','m','f') AND
     (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

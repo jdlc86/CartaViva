@@ -403,4 +403,58 @@ rm -f "$delta_sql" "$delta_log"
 [[ "$(docker exec "$container" psql -X -Atq -U "$operator" -d "$database" -c \
  'SELECT (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103 AND (SELECT count(*) FROM sabora_migration_meta.applied_h1_delta)=14')" == t ]]
 echo 'sabora_h1_delta_replay_denied_genesis_preserved'
+# Same non-superuser DBA, same genesis and delta, not the superuser fixture.
+# The renderer only sees disposable in-memory credentials; never print SQL.
+SABORA_CI_H1_CONTAINER="$container" SABORA_CI_H1_DB="$database" SABORA_CI_H1_DBA="$operator" node --input-type=module - <<'JS'
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {describeM2RuntimeSqlSlots} from './apps/api/src/m2-runtime-identity-inventory.mjs';
+import {preflightStaffRestrictedIdentity} from './apps/api/src/staff-durable-admin-identity-preflight.mjs';
+import {preflightStaffDirectoryIdentity} from './apps/api/src/staff-directory-identity-preflight.mjs';
+import {H1_RUNTIME_ROLES,extendH1ProvisionInventory,buildH1RuntimeProvisionSql} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
+const {SABORA_CI_H1_CONTAINER:c,SABORA_CI_H1_DB:d,SABORA_CI_H1_DBA:dba}=process.env;
+const base={schema:'sabora-runtime-provision-inventory/v1',project:'sabora',genesisFictitiousOnly:true,keyId:'ci_base_key',
+ validUntil:new Date(Date.now()+3600000).toISOString(),slots:describeM2RuntimeSqlSlots({ownership:true,communications:true,waiterCalls:true})
+  .map(({poolPath},i)=>({slot:poolPath,role:'sabora_ci_role_'+i,login:'sabora_ci_old_'+i,passwordRef:'sql_password_'+String(i).padStart(2,'0')}))};
+const signer=name=>({keyId:'ci_h1_'+name,secretRef:'h1_'+name+'_key'});
+const additions={staffDirectorySigning:signer('directory'),
+ staffIdentity:{signers:Object.fromEntries(['firstAdmin','admin','enrollment','recoveryControl','recoveryWorker'].map(n=>[n,signer(n.toLowerCase())]))},
+ floorPush:{}};
+const inventory=extendH1ProvisionInventory(base,additions);
+assert.equal(inventory.slots.length,32);
+assert.deepEqual(inventory.slots.slice(0,23),base.slots);
+const refs=[...inventory.slots.slice(23).map(s=>s.passwordRef),additions.staffDirectorySigning.secretRef,
+ ...Object.values(additions.staffIdentity.signers).map(s=>s.secretRef)];
+const secrets=Object.fromEntries(refs.map(ref=>[ref,randomBytes(32).toString('base64url')]));
+const sql=(role,input)=>execFileSync('docker',['exec','-i',c,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',role,'-d',d],
+ {input,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
+const rendered=buildH1RuntimeProvisionSql(inventory,secrets);
+assert.equal(sql(dba,rendered),'sabora_h1_runtime_provision_verified');
+assert.throws(()=>sql(dba,rendered)); // rollback rather than overwrite
+const literal=v=>Array.isArray(v)?'ARRAY['+v.map(literal).join(',')+']':typeof v==='boolean'?String(v):"'"+v.replaceAll("'","''")+"'";
+const pool=role=>({connect:async()=>({async query(q,args=[]){
+ const bound=q.replace(/\$(\d+)/g,(_,n)=>literal(args[Number(n)-1]));
+ return {rows:[JSON.parse(sql(role,'SELECT row_to_json(result) FROM ('+bound+') result;'))]};
+},release(){}})});
+for(const spec of H1_RUNTIME_ROLES){
+ const role=spec.login;
+ const run=()=>spec.slot==='staff.directory.pool'?preflightStaffDirectoryIdentity({pool:pool(role),role}):
+  preflightStaffRestrictedIdentity({pool:pool(role),role,routines:spec.routines,tables:[],requiredTriggers:[]});
+ assert.deepEqual(await run(),{role});
+ if(spec.slot==='staff.directory.pool'||spec.slot==='floorPush.pool'){
+  for(const [grant,revoke] of [
+   ['GRANT '+role+' TO cv005_ci_restricted_probe WITH SET TRUE, INHERIT FALSE','REVOKE '+role+' FROM cv005_ci_restricted_probe'],
+   ['GRANT sabora_catalog_reader TO '+role+' WITH SET TRUE, INHERIT FALSE','REVOKE sabora_catalog_reader FROM '+role]
+  ]){
+   sql('postgres',grant+';');
+   try{await assert.rejects(run());}finally{sql('postgres',revoke+';');}
+   assert.deepEqual(await run(),{role});
+  }
+ }
+}
+assert.equal(sql(dba,"SELECT count(*) FROM sabora.staff_lifecycle_signing_keys WHERE key_id LIKE 'ci_h1_%';"),'4');
+assert.equal(sql(dba,"SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'ci_h1_%';"),'2');
+console.log('sabora_h1_nine_runtime_logins_and_six_signers_nonsuperuser_verified');
+JS
 echo "sabora_nonsuperuser_pg17_migration_chain_ok:$count"

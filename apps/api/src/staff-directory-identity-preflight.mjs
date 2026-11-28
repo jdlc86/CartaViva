@@ -73,7 +73,8 @@ export async function preflightStaffDirectoryIdentity({pool,role}={}){
     FROM pg_catalog.pg_class resource JOIN pg_catalog.pg_namespace ns ON ns.oid=resource.relnamespace
     WHERE ns.nspname='sabora' AND resource.relname='staff_directory_contacts') AS contact_rls_forced,
    EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
-    WHERE membership.member=role.oid OR membership.roleid=role.oid) AS has_role_memberships
+    WHERE (membership.member=role.oid OR membership.roleid=role.oid)
+     AND NOT (membership.roleid=role.oid AND (${CV005_BOOTSTRAP_GRANT}))) AS has_role_memberships
    FROM pg_catalog.pg_roles role WHERE role.rolname=current_user`,[ROUTINE]);
   if(!Array.isArray(result?.rows)||result.rows.length!==1)
    throw Error('staff_directory_sql_identity_rejected');
