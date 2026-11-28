@@ -1,5 +1,6 @@
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
+import {createHash,X509Certificate} from 'node:crypto';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -36,7 +37,9 @@ async function startPublishedPwa(name,{apiOrigin,port=0,tls=false}){
   await build(config);
   const server=await preview({...config,preview:{host:'127.0.0.1',port,https,strictPort:true,
    proxy:{'/api':{target:apiOrigin,changeOrigin:false}}}});
-  return {httpServer:server.httpServer,async close(){
+  const certificateSpki=https?createHash('sha256')
+   .update(new X509Certificate(https.cert).publicKey.export({type:'spki',format:'der'})).digest('base64'):undefined;
+  return {httpServer:server.httpServer,certificateSpki,async close(){
    try{await server.close();}finally{await rm(directory,{recursive:true,force:true});}
   }};
  }catch(error){

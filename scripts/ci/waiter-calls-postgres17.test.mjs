@@ -178,7 +178,9 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   const apiUrl=await api.listen({host:'127.0.0.1',port:0});
   clientPreview=await startPublishedClientPwa({apiOrigin:apiUrl,port:4178,tls:true});
   managementPreview=await startPublishedManagementPwa({apiOrigin:apiUrl,port:4179,tls:true});
-  browser=await chromium.launch({headless:true});
+  browser=await chromium.launch({headless:true,args:[
+   '--ignore-certificate-errors-spki-list='+[clientPreview.certificateSpki,managementPreview.certificateSpki].join(',')
+  ]});
   const context=await browser.newContext({serviceWorkers:'block',ignoreHTTPSErrors:true});
   await context.addCookies([{name:'__Secure-sabora_customer',value:cookieToken,
    domain:'127.0.0.1',path:'/api/v1/customer',secure:true,httpOnly:true,sameSite:'Strict'}]);
@@ -207,6 +209,7 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   await authFixture.registerDevice(managementContext,manager,waiterA);
   await manager.getByRole('button',{name:'Entrar con passkey'}).click();
   await manager.getByRole('button',{name:'Cerrar sesión'}).waitFor();
+  await manager.waitForFunction(async()=>Boolean((await navigator.serviceWorker.getRegistration())?.active),undefined,{timeout:12000});
   assert((await managementContext.cookies()).some(item=>
    item.name==='__Host-sabora-staff'&&item.httpOnly&&item.secure&&item.sameSite==='Strict'));
   await manager.reload();
