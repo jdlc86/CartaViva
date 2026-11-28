@@ -922,7 +922,17 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
      challenge:kitchenNonce,pubKeyCredParams:[{type:'public-key',alg:-7}],timeout:60000,
      authenticatorSelection:{residentKey:'required',userVerification:'required'},attestation:'none'}};
    },
-   listPasskeys:async subject=>{assert.equal(subject,consumedTarget.subjectId);return [...kitchenProviderIds];},
+   listPasskeys:async subject=>{
+    assert.equal(subject,consumedTarget.subjectId);
+    if(kitchenRegistrations===1&&kitchenRevocations===0){
+     const snapshot=await staffRegistration('inspect',{intentId:browserIntent.intentId});
+     assert.equal(snapshot.replacementProviderId,kitchenNewProviderId);
+     assert.match(snapshot.registrationReceiptHash,/^[0-9a-f]{64}$/);
+     assert.equal(snapshot.revocationReceiptHash,null);
+     assert.equal(snapshot.completed,false);
+    }
+    return [...kitchenProviderIds];
+   },
    verifyRegistration:async(token,challenge,credential)=>{
     assert.equal(token,accessToken);assert.equal(challenge,kitchenChallengeId);
     kitchenCredential=credential.id;kitchenRegistrations++;

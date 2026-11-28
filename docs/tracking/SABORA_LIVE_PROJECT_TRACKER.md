@@ -1,5 +1,7 @@
 # Sabora / CartaViva — tablero vivo de ejecución, aceptación y bloqueos
 
+> **Dictamen S55 R2 · NO-GO técnico y operativo de H1 integral.** El Draft #92 conserva los recorridos de H1 y añade el ciclo de identidad en V2, la recuperación pública ROOT, la agenda de avisos de sala y el acuse de cocina tras el resync. H1-A mantiene el bloqueo de seguridad cuando faltan recibos atribuibles de Auth. La aceptación de proveedores y dispositivos sigue pendiente. [Matriz, condiciones de cierre y evidencia](../reviews/SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md#dictamen-del-corte-r2).
+
 > **S55 R2 · Identidad V2 y custodia.** El mismo Draft #92 incorpora el trabajador de invitaciones con acceso SQL mínimo, la selección offline del ciclo en V2 y el enlace de un solo uso de 60 minutos aprobado para ADMIN, camarero y cocina. La adenda S54 recoge la política y el informe identifica la evidencia de laboratorio y las validaciones que siguen pendientes. [Informe R2](../reviews/SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md#identidad-v2-y-vigencia-de-recuperación-aprobada).
 
 > **S55 R2 · Web Push de sala.** Aplicada la decisión de producto sobre Android y Windows con Chrome, PWA de iOS/iPadOS y recordatorios de llamada cada 30 segundos. El Draft #92 incorpora agenda PG17, acceso por camarero activo y dispositivo, sujeción al gateway TLS y avisos de recogida por versión. La ejecución integradora y el dictamen se registran por SHA. [Informe R2](../reviews/SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md#avisos-de-sala-y-web-push-aprobados).

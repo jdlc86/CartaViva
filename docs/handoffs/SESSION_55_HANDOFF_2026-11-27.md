@@ -225,3 +225,7 @@ El propietario aprobó los destinos Web Push de Chrome y Apple y los recordatori
 ## S55-21 — Identidad V2 y política de custodia de recuperación
 
 La [adenda S54](../security/SABORA_STAFF_IDENTITY_LIFECYCLE_V1.md#adenda-s54--recuperación-de-credenciales-de-personal-no-root-26-11-2026) incorpora el enlace de un uso y 60 minutos aprobado para ADMIN, sala y cocina. El delta elimina el sobre al reservar, sustituir, revocar o purgar una caducidad y conserva evidencia no secreta. El manifiesto y el generador offline pueden seleccionar los circuitos de identidad y sus destinos exactos. La ejecución permanece en repositorio y CI. [Informe](../reviews/SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md#identidad-v2-y-vigencia-de-recuperación-aprobada) · [Tablero vivo](../tracking/SABORA_LIVE_PROJECT_TRACKER.md).
+
+## S55-22 — Evidencia y dictamen de R2
+
+El Draft #92 reúne el inventario final de H1 y los ensayos de Chromium, Fastify y PostgreSQL 17. El laboratorio confía en las dos claves públicas efímeras de sus fixtures para registrar el service worker. La ceremonia guarda el recibo de registro recibido de Auth antes del siguiente acceso de red y conserva el bloqueo durante las comprobaciones posteriores. La recuperación sin recibo de registro o de cierre global mantiene el expediente cercado. El SHA evaluado y sus resultados se publican en el Draft. [Matriz y dictamen](../reviews/SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md#dictamen-del-corte-r2).

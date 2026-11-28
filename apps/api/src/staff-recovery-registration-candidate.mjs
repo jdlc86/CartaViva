@@ -172,10 +172,13 @@ export function createStaffRecoveryCeremonyCandidate({registration,provider,issu
     const receipt=await provider.verifyRegistration(accessToken,fields[4],credential);
     if(!UUID.test(receipt?.id??''))throw uncertain();
     const replacement=receipt.id.toLowerCase();
-    if(old.includes(replacement)||!same(await listed(ctx.subjectId),[...old,replacement].sort())||
-     !same(contextFields(await identity(accessToken,intentId)),contextFields(ctx)))throw uncertain();
+    if(old.includes(replacement))throw uncertain();
     const registered=digest('sabora.staff-recovery-registration-receipt.v1',[ceremony,replacement]);
+    // Keep the receipt from the bound verification even if the next read fails.
+    // The receipt alone cannot authorize revocation or complete recovery.
     await requireOutcome('record_registration',binding,registered,'registration_recorded',{replacementProviderId:replacement});
+    if(!same(await listed(ctx.subjectId),[...old,replacement].sort())||
+     !same(contextFields(await identity(accessToken,intentId)),contextFields(ctx)))throw uncertain();
     const remaining=new Set(old);
     for(const previous of old){
      if(binding.deadlineMs<=clock())throw uncertain();
