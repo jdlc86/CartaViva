@@ -4,6 +4,13 @@ import {describeM2RuntimeSqlSlots} from '../../apps/api/src/m2-runtime-identity-
 import {CV005_BOOTSTRAP_GRANT} from '../../apps/api/src/order-operations-identity-preflight.mjs';
 import {STAFF_DIRECTORY_READ_ROUTINE} from '../../apps/api/src/staff-directory-identity-preflight.mjs';
 import {H1_DELTA_LEDGER} from './sabora-release-sql-delta.mjs';
+import {buildMigrationManifest} from '../ci/migration-manifest.mjs';
+import {stableStringify} from '../ci/sabora-release-governor.mjs';
+import {sha256} from './sabora-release-protected-store.mjs';
+import {fileURLToPath} from 'node:url';
+import {randomBytes,createECDH} from 'node:crypto';
+import {normalizeStaffInviteeEmail} from '../../apps/api/src/staff-lifecycle-capability.mjs';
+import {isUnsafeProductionSecret} from '../../apps/api/src/production-secret-policy.mjs';
 const fail=()=>{throw Error('sabora_h1_runtime_provision_invalid');};
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join('|')===keys.slice().sort().join('|');
 const ROLE=/^[a-z][a-z0-9_]{2,62}$/;
@@ -89,6 +96,11 @@ function selectSigners(inventory){
   values.some(([,s])=>s.keyId===inventory.keyId))fail();
  return values;
 }
+export function h1SqlSecretRefs(inventory){
+ const refs=[...newSlots.map(s=>s.passwordRef),...selectSigners(inventory).map(([,s])=>s.secretRef)];
+ if(new Set(refs).size!==refs.length)fail();
+ return refs;
+}
 const sqlText=v=>"'"+v.replaceAll("'","''")+"'";
 const jsonSql=v=>"pg_catalog.convert_from(pg_catalog.decode("+sqlText(Buffer.from(JSON.stringify(v)).toString('base64'))+",'base64'),'UTF8')::jsonb";
 // Caller supplies the private values by exact reference. Never write or log
@@ -100,7 +112,10 @@ export function buildH1RuntimeProvisionSql(inventory,secrets,now=Date.now()){
   typeof inventory.validUntil!=='string'||!Number.isFinite(Date.parse(inventory.validUntil))||
   new Date(Date.parse(inventory.validUntil)).toISOString()!==inventory.validUntil||Date.parse(inventory.validUntil)<=now)fail();
  const signers=selectSigners(inventory);
- const refs=[...newSlots.map(s=>s.passwordRef),...signers.map(([,s])=>s.secretRef)];
+ const refs=h1SqlSecretRefs(inventory);
+ const manifest=buildMigrationManifest(fileURLToPath(new URL('../..',import.meta.url)));
+ if(manifest.length!==103||sha256(stableStringify(manifest))!=='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528')fail();
+ const genesisRows=manifest.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
  if(new Set(refs).size!==refs.length||!exact(secrets,refs)||refs.some(r=>!keyMaterial(secrets[r]))||
   new Set(Object.values(secrets)).size!==refs.length)fail();
  const owners=[...new Set(H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(r=>r[1])))];
@@ -151,7 +166,9 @@ DO $s55_provision$ BEGIN
   JOIN pg_catalog.pg_class c ON c.relowner=r.oid WHERE r.rolname=session_user
   AND r.rolcanlogin AND r.rolcreaterole AND r.rolbypassrls AND NOT r.rolsuper
   AND c.oid='sabora_migration_meta.applied_migrations'::regclass)
- OR (SELECT count(*) FROM sabora_migration_meta.applied_migrations)<>103
+ OR (SELECT jsonb_agg(jsonb_build_object('version',version,'name',name,'sha256',sha256,
+  'application_count',application_count) ORDER BY version) FROM sabora_migration_meta.applied_migrations)
+  IS DISTINCT FROM ${jsonSql(genesisRows)}
  OR (SELECT jsonb_agg(jsonb_build_object('ordinal',ordinal,'name',name,'sha256',sha256,
    'application_count',application_count) ORDER BY ordinal) FROM sabora_migration_meta.applied_h1_delta)
   IS DISTINCT FROM ${jsonSql(H1_DELTA_LEDGER)}
@@ -167,4 +184,65 @@ ${checks}
 COMMIT;
 SELECT 'sabora_h1_runtime_provision_verified';
 `;
+}
+
+const localNames=['emailHash','factor','enrollmentCookie','rootRecoveryCookie','rootRecoveryTicket','staffRecoveryCookie','staffRecoveryTicket'];
+const externalNames=['authAdmin','rootAuthEmail','resendApiKey'];
+const signerNames=['firstAdmin','admin','enrollment','recoveryControl','recoveryWorker'];
+const identityRef=name=>'h1_'+name.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
+const randomSecret=()=>{
+ let value;do{value=randomBytes(32).toString('base64url');}while(isUnsafeProductionSecret(value));
+ return value;
+};
+const newId=name=>'h1_'+name.toLowerCase()+'_'+randomBytes(12).toString('hex');
+const email=v=>{try{return normalizeStaffInviteeEmail(v)===v&&!isUnsafeProductionSecret(v);}catch{return false;}};
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const publicKey=v=>typeof v==='string'&&/^sb_publishable_[A-Za-z0-9_-]{20,150}$/.test(v);
+// Only new material is generated. Existing passwords, CA and HMAC files are
+// not copied, overwritten or read. Provider values MUST come from the custodian.
+export function prepareH1RuntimeMaterial(base,provider,external,now=Date.now()){
+ if(!exact(provider,['rootUserId','resendFrom','resendPort','googlePushPort','applePushPort','vapidSubject','staffPasskeyPublishableKey'])||
+  !UUID.test(provider.rootUserId??'')||!email(provider.resendFrom)||
+  typeof provider.vapidSubject!=='string'||!provider.vapidSubject.startsWith('mailto:')||
+  !email(provider.vapidSubject.slice(7))||!publicKey(provider.staffPasskeyPublishableKey)||
+  ![provider.resendPort,provider.googlePushPort,provider.applePushPort].every(p=>Number.isInteger(p)&&p>=1024&&p<=65535)||
+  new Set([15432,14443,provider.resendPort,provider.googlePushPort,provider.applePushPort]).size!==5||
+  !exact(external,externalNames)||!/^sb_secret_[A-Za-z0-9_-]{20,150}$/.test(external.authAdmin??'')||
+  !/^re_[A-Za-z0-9_-]{10,150}$/.test(external.resendApiKey??'')||!email(external.rootAuthEmail)||
+  Object.values(external).some(isUnsafeProductionSecret))fail();
+ const secrets={};
+ const add=name=>{const ref=identityRef(name);if(Object.hasOwn(secrets,ref))fail();secrets[ref]=randomSecret();return ref;};
+ const signer=name=>({keyId:newId(name),secretRef:add(name+'Signing')});
+ const directory=signer('directory');
+ const signers=Object.fromEntries(signerNames.map(name=>[name,signer(name)]));
+ const refs=Object.fromEntries(localNames.map(name=>[name,add(name)]));
+ for(const name of externalNames){const ref=identityRef(name);refs[name]=ref;secrets[ref]=external[name];}
+ const custodyId=newId('custody');
+ const custody={activeKeyId:custodyId,keys:[{id:custodyId,state:'active',secretRef:add('custody')}]};
+ const ecdh=createECDH('prime256v1');
+ let privateKey,publicVapid;
+ do{
+  publicVapid=ecdh.generateKeys().toString('base64url');
+  const raw=ecdh.getPrivateKey(),padded=Buffer.alloc(32);raw.copy(padded,32-raw.length);
+  privateKey=padded.toString('base64url');raw.fill(0);padded.fill(0);
+ }while(isUnsafeProductionSecret(privateKey));
+ const vapidRef='h1_vapid_private';secrets[vapidRef]=privateKey;
+ const inventory=extendH1ProvisionInventory(base,{
+  staffDirectorySigning:directory,
+  staffIdentity:{rootUserId:provider.rootUserId,resend:{from:provider.resendFrom,connectPort:provider.resendPort},
+   signers,secrets:refs,custody},
+  floorPush:{ports:{'fcm.googleapis.com':provider.googlePushPort,'web.push.apple.com':provider.applePushPort},
+   publicKey:publicVapid,privateKeyRef:vapidRef,subject:provider.vapidSubject}
+ },now);
+ for(const slot of newSlots)secrets[slot.passwordRef]=randomSecret();
+ if(Object.keys(secrets).length!==27||new Set(Object.values(secrets)).size!==27)fail();
+ return {inventory,secrets,staffPasskeyPublishableKey:provider.staffPasskeyPublishableKey};
+}
+export function h1RuntimeSecretRefs(inventory){
+ const identity=inventory?.staffIdentity;
+ const refs=[...h1SqlSecretRefs(inventory),...Object.values(identity?.secrets??{}),
+  ...(identity?.custody?.keys??[]).map(k=>k.secretRef),inventory?.floorPush?.privateKeyRef];
+ if(refs.length!==27||refs.some(r=>!REF.test(r??''))||new Set(refs).size!==27||
+  refs.some(r=>['capability_hmac','customer_hmac','qr_hmac','trusted_ca',...Array.from({length:23},(_,i)=>passwordRef(i))].includes(r)))fail();
+ return refs.sort();
 }

@@ -412,21 +412,22 @@ import {execFileSync} from 'node:child_process';
 import {describeM2RuntimeSqlSlots} from './apps/api/src/m2-runtime-identity-inventory.mjs';
 import {preflightStaffRestrictedIdentity} from './apps/api/src/staff-durable-admin-identity-preflight.mjs';
 import {preflightStaffDirectoryIdentity} from './apps/api/src/staff-directory-identity-preflight.mjs';
-import {H1_RUNTIME_ROLES,extendH1ProvisionInventory,buildH1RuntimeProvisionSql} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
+import {H1_RUNTIME_ROLES,prepareH1RuntimeMaterial,h1SqlSecretRefs,buildH1RuntimeProvisionSql} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
 const {SABORA_CI_H1_CONTAINER:c,SABORA_CI_H1_DB:d,SABORA_CI_H1_DBA:dba}=process.env;
 const base={schema:'sabora-runtime-provision-inventory/v1',project:'sabora',genesisFictitiousOnly:true,keyId:'ci_base_key',
  validUntil:new Date(Date.now()+3600000).toISOString(),slots:describeM2RuntimeSqlSlots({ownership:true,communications:true,waiterCalls:true})
   .map(({poolPath},i)=>({slot:poolPath,role:'sabora_ci_role_'+i,login:'sabora_ci_old_'+i,passwordRef:'sql_password_'+String(i).padStart(2,'0')}))};
-const signer=name=>({keyId:'ci_h1_'+name,secretRef:'h1_'+name+'_key'});
-const additions={staffDirectorySigning:signer('directory'),
- staffIdentity:{signers:Object.fromEntries(['firstAdmin','admin','enrollment','recoveryControl','recoveryWorker'].map(n=>[n,signer(n.toLowerCase())]))},
- floorPush:{}};
-const inventory=extendH1ProvisionInventory(base,additions);
+const material=prepareH1RuntimeMaterial(base,{
+ rootUserId:'12345678-1234-4123-8123-123456789abc',resendFrom:'notifications@sabora-ci.net',
+ resendPort:14444,googlePushPort:14445,applePushPort:14446,vapidSubject:'mailto:notifications@sabora-ci.net',
+ staffPasskeyPublishableKey:'sb_publishable_'+randomBytes(32).toString('base64url')
+},{authAdmin:'sb_secret_'+randomBytes(32).toString('base64url'),rootAuthEmail:'owner@sabora-ci.net',
+ resendApiKey:'re_'+randomBytes(32).toString('base64url')});
+const {inventory}=material;
 assert.equal(inventory.slots.length,32);
 assert.deepEqual(inventory.slots.slice(0,23),base.slots);
-const refs=[...inventory.slots.slice(23).map(s=>s.passwordRef),additions.staffDirectorySigning.secretRef,
- ...Object.values(additions.staffIdentity.signers).map(s=>s.secretRef)];
-const secrets=Object.fromEntries(refs.map(ref=>[ref,randomBytes(32).toString('base64url')]));
+assert.equal(Object.keys(material.secrets).length,27);
+const secrets=Object.fromEntries(h1SqlSecretRefs(inventory).map(ref=>[ref,material.secrets[ref]]));
 const sql=(role,input)=>execFileSync('docker',['exec','-i',c,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',role,'-d',d],
  {input,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
 const rendered=buildH1RuntimeProvisionSql(inventory,secrets);
@@ -453,8 +454,8 @@ for(const spec of H1_RUNTIME_ROLES){
   }
  }
 }
-assert.equal(sql(dba,"SELECT count(*) FROM sabora.staff_lifecycle_signing_keys WHERE key_id LIKE 'ci_h1_%';"),'4');
-assert.equal(sql(dba,"SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'ci_h1_%';"),'2');
+assert.equal(sql(dba,"SELECT count(*) FROM sabora.staff_lifecycle_signing_keys WHERE key_id LIKE 'h1_%';"),'4');
+assert.equal(sql(dba,"SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'h1_%';"),'2');
 console.log('sabora_h1_nine_runtime_logins_and_six_signers_nonsuperuser_verified');
 JS
 echo "sabora_nonsuperuser_pg17_migration_chain_ok:$count"

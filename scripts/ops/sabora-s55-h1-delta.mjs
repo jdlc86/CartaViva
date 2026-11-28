@@ -181,9 +181,10 @@ const GENESIS_RESULT_SHA256='846cd09d8c2acf069d90113e83344d391b892249f3ab35cdb8c
 const GENESIS_MANIFEST_SHA256='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528';
 const GENESIS_LEDGER_SHA256='af02a33a5595a7f95c809631e793450be67cd743a573d9c3271f0b20d13a35e5';
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
-export function assertH1DeltaApproval(env,sha){
+export function assertH1DeltaApproval(env,sha,scope='explicit-first-test-h1-delta'){
+ if(!['explicit-first-test-h1-delta','explicit-first-test-h1-runtime-provision'].includes(scope))stop('invalid_sql_scope');
  if(!/^[a-f0-9]{40}$/.test(sha||'')||
-  env.SABORA_S55_SQL_APPROVAL!=='explicit-first-test-h1-delta'||
+  env.SABORA_S55_SQL_APPROVAL!==scope||
   env.SABORA_S55_APPROVED_RELEASE_SHA!==sha||
   env.SABORA_S55_APPROVED_DELTA_MANIFEST_SHA256!==H1_DELTA_MANIFEST_SHA256||
   env.SABORA_S55_APPROVED_GENESIS_RESULT_SHA256!==GENESIS_RESULT_SHA256||
@@ -221,9 +222,9 @@ export function makeH1DeltaResult(stdout,{sha,expected,genesis,now=Date.now()}){
   resultSha256:sha256(bytes)}});
  return bytes;
 }
-function applyH1Delta(root,env){
+export function prepareH1DbaContext(root,env,scope){
  assertSaboraExecutor({env,root});
- const sha=env.SABORA_S46_RELEASE_SHA,limits=assertH1DeltaApproval(env,sha);
+ const sha=env.SABORA_S46_RELEASE_SHA,limits=assertH1DeltaApproval(env,sha,scope);
  const git=args=>runReviewedGit(root,args).toString('utf8').trim();
  if(git(['rev-parse','HEAD'])!==sha||git(['rev-parse','origin/main'])!==sha||
   git(['--no-optional-locks','status','--porcelain','--untracked-files=all']))
@@ -231,9 +232,6 @@ function applyH1Delta(root,env){
  if(git(['rev-parse',sha+':supabase/migrations'])!=='634d7e863554ba4d5704275164abbd30213d16b7')
   stop('genesis_tree_changed');
  const output=env.SABORA_S46_OUTPUT_DIR;
- const intentPath=join(output,'sql-h1-delta-intent-'+sha+'.json');
- const resultPath=join(output,'sql-h1-delta-'+sha+'.json');
- if([intentPath,resultPath].some(path=>lstatSync(path,{throwIfNoEntry:false})))stop('previous_attempt_reconcile_no_retry');
  const original=Buffer.from(loadPrivateFile(join(output,'sql-genesis-'+GENESIS_SHA+'.json'),{secret:true,maxBytes:128*1024}));
  if(sha256(original)!==GENESIS_RESULT_SHA256)stop('original_genesis_receipt_changed');
  const originalValue=JSON.parse(original.toString('utf8'));
@@ -247,6 +245,28 @@ function applyH1Delta(root,env){
   migrationTreeSha256:GENESIS_MANIFEST_SHA256,appliedLedgerSha256:GENESIS_LEDGER_SHA256,
   initialCatalogSha256:originalValue.catalogSha256};
  const genesis=verifyGenesisSqlResult(original,{releaseSha:GENESIS_SHA,expected,resultSha256:GENESIS_RESULT_SHA256});
+ return {sha,limits,output,t,password,expected,genesis};
+}
+export function runH1DbaSql({output,t,password,limits},sql){
+ const dir=mkdtempSync(join(output,'.sabora-h1-dba-')),ca=join(dir,'approved-root-ca.pem');
+ try{
+  writeFileSync(ca,t.caPem,{mode:0o600,flag:'wx'});
+  return spawnSync('/usr/bin/psql',['-X','-w','-q','-t','-A','-v','ON_ERROR_STOP=1','--file=-'],{
+   input:sql,env:{PATH:'/usr/bin:/bin',HOME:dir,LANG:'C',PGHOST:t.host,PGPORT:String(t.port),
+    PGUSER:t.user,PGDATABASE:'postgres',PGPASSWORD:password,PGSSLMODE:'verify-full',PGSSLROOTCERT:ca,
+    PGGSSENCMODE:'disable',PGCONNECT_TIMEOUT:'10',PGOPTIONS:'-c statement_timeout='+limits.statement+' -c lock_timeout='+limits.lock},
+   encoding:'utf8',maxBuffer:4*1024*1024,timeout:limits.total});
+ }finally{rmSync(dir,{recursive:true,force:true});}
+}
+function applyH1Delta(root,env){
+ const sha=env.SABORA_S46_RELEASE_SHA;
+ assertH1DeltaApproval(env,sha);
+ const output=env.SABORA_S46_OUTPUT_DIR;
+ const intentPath=join(output,'sql-h1-delta-intent-'+sha+'.json');
+ const resultPath=join(output,'sql-h1-delta-'+sha+'.json');
+ if([intentPath,resultPath].some(path=>lstatSync(path,{throwIfNoEntry:false})))stop('previous_attempt_reconcile_no_retry');
+ const context=prepareH1DbaContext(root,env,'explicit-first-test-h1-delta');
+ const {expected,genesis}=context;
  const sql=hostedH1SessionGuard(expected.databaseIdentitySha256)+buildH1DeltaSql(root,{readSql:name=>{
   const path='docs/security/sql-candidates/'+name,bytes=runReviewedGit(root,['show',sha+':'+path]);
   if(!bytes.equals(readFileSync(join(root,path))))stop('reviewed_sql_bytes_changed');return bytes;
@@ -255,26 +275,18 @@ function applyH1Delta(root,env){
  writePrivateReceipt(intentPath,JSON.stringify({schema:'sabora-h1-delta-attempt/v1',repository:REPO,
   projectId:PROJECT_ID,releaseSha:sha,manifestSha256:H1_DELTA_MANIFEST_SHA256,
   genesisResultSha256:genesis.sqlResultSha256,startedAt:new Date().toISOString()})+'\n');
- const dir=mkdtempSync(join(output,'.sabora-h1-delta-')),ca=join(dir,'approved-root-ca.pem');
- try{
-  writeFileSync(ca,t.caPem,{mode:0o600,flag:'wx'});
-  const run=spawnSync('/usr/bin/psql',['-X','-w','-q','-t','-A','-v','ON_ERROR_STOP=1','--file=-'],{
-   input:sql,env:{PATH:'/usr/bin:/bin',HOME:dir,LANG:'C',PGHOST:t.host,PGPORT:String(t.port),
-    PGUSER:t.user,PGDATABASE:'postgres',PGPASSWORD:password,PGSSLMODE:'verify-full',PGSSLROOTCERT:ca,
-    PGGSSENCMODE:'disable',PGCONNECT_TIMEOUT:'10',PGOPTIONS:'-c statement_timeout='+limits.statement+' -c lock_timeout='+limits.lock},
-   encoding:'utf8',maxBuffer:4*1024*1024,timeout:limits.total});
-  let bytes;
-  if(!run.error&&run.status===0){
-   try{bytes=makeH1DeltaResult(run.stdout,{sha,expected,genesis});}catch{/* uncertain, no receipt */}
-  }
-  if(!bytes){
-   writePrivateReceipt(join(output,'sql-h1-delta-unknown-'+sha+'.json'),JSON.stringify({schema:'sabora-h1-delta-unknown/v1',
-    releaseSha:sha,observedAt:new Date().toISOString(),status:'unknown-stop-reconcile'})+'\n');
-   stop('result_unknown_reconcile_no_retry');
-  }
-  writePrivateReceipt(resultPath,bytes);
-  process.stdout.write('sabora_h1_delta_catalog_ledger_verified\n');
- }finally{rmSync(dir,{recursive:true,force:true});}
+ const run=runH1DbaSql(context,sql);
+ let bytes;
+ if(!run.error&&run.status===0){
+  try{bytes=makeH1DeltaResult(run.stdout,{sha,expected,genesis});}catch{/* uncertain, no receipt */}
+ }
+ if(!bytes){
+  writePrivateReceipt(join(output,'sql-h1-delta-unknown-'+sha+'.json'),JSON.stringify({schema:'sabora-h1-delta-unknown/v1',
+   releaseSha:sha,observedAt:new Date().toISOString(),status:'unknown-stop-reconcile'})+'\n');
+  stop('result_unknown_reconcile_no_retry');
+ }
+ writePrivateReceipt(resultPath,bytes);
+ process.stdout.write('sabora_h1_delta_catalog_ledger_verified\n');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
