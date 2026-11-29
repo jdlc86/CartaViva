@@ -43,7 +43,8 @@ export const H1_RUNTIME_ROLES=Object.freeze([
   routine('root_recovery_transition_candidate(text,text,uuid,uuid,text,text,text,integer,bigint,bigint,text)','root_recovery')]),
  entry('staff.rootRecovery.worker.pool','sabora_root_recovery_mail_login',[rootMail,staffMail]),
  entry('staff.identityLifecycle.bootstrap.pool','sabora_staff_root_bootstrap_login',[
-  routine('consume_root_bootstrap_candidate(uuid,uuid,uuid,text,bigint,bigint,text,text)','root_bootstrap')]),
+  routine('consume_root_bootstrap_candidate(uuid,uuid,uuid,text,bigint,bigint,text,text)','root_bootstrap'),
+  routine('root_bootstrap_enrollment_candidate(text,uuid,uuid,uuid,uuid,text,uuid,bigint,text)','root_bootstrap')]),
  entry('staff.identityLifecycle.firstAdmin.pool','sabora_staff_first_admin_login',[
   lifecycle,custody,
   routine('resolve_staff_first_admin_subject_candidate(text,uuid,uuid,text,text,bigint,bigint,text)','staff_lifecycle'),

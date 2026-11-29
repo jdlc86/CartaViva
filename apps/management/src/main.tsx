@@ -330,7 +330,8 @@ function renderManagement(
         <section className="management-detail" aria-labelledby="management-session-required">
           <h1 id="management-session-required">Acceso a Sabora Gestión</h1>
           <p role="status">{staffLogin.message}</p>
-          {staffLogin.bootstrap ? <RootBootstrapForm onActivate={staffLogin.bootstrap}/>
+          {staffLogin.bootstrap ? <RootBootstrapForm onActivate={staffLogin.bootstrap}
+            gateway={createStaffEnrollmentGateway(window.fetch.bind(window),true)}/>
             : <button type="button" className="button button--primary" disabled={!staffLogin.action}
             onClick={staffLogin.action}>{staffLogin.label}</button>}
         </section>

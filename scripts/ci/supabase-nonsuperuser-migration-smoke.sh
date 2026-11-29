@@ -394,6 +394,8 @@ grep -Fxq 'sabora_s55_identity_delta_nonsuperuser_verified' "$delta_log"
 echo 'sabora_s55_identity_delta_nonsuperuser_verified'
 grep -Fxq 'sabora_s55_floor_push_nonsuperuser_verified' "$delta_log"
 echo 'sabora_s55_floor_push_nonsuperuser_verified'
+grep -Fxq 'sabora_s55_initial_root_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_initial_root_nonsuperuser_verified'
 if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
  < "$delta_sql" > "$delta_log" 2>&1; then
  echo 'sabora_h1_delta_replay_not_denied' >&2; exit 1
@@ -401,7 +403,7 @@ fi
 grep -F 'sabora_h1_delta_already_started' "$delta_log" >/dev/null
 rm -f "$delta_sql" "$delta_log"
 [[ "$(docker exec "$container" psql -X -Atq -U "$operator" -d "$database" -c \
- 'SELECT (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103 AND (SELECT count(*) FROM sabora_migration_meta.applied_h1_delta)=14')" == t ]]
+ 'SELECT (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103 AND (SELECT count(*) FROM sabora_migration_meta.applied_h1_delta)=15')" == t ]]
 echo 'sabora_h1_delta_replay_denied_genesis_preserved'
 # Same non-superuser DBA, same genesis and delta, not the superuser fixture.
 # The renderer only sees disposable in-memory credentials; never print SQL.

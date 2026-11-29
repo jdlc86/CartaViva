@@ -16,7 +16,8 @@ export const H1_DELTA_ENTRIES=Object.freeze([
  Object.freeze({ordinal:11,name:'staff_invitation_worker_pg17.sql',bytes:3883,sha256:'42858e9f7699ef6d9dec63af02433f0ddc4257841569fc4cb737b6b3c0485414'}),
  Object.freeze({ordinal:12,name:'staff_first_admin_durable_pg17.sql',bytes:8521,sha256:'3736ec3f4ef268bb1eb2c22ac63040cc3f128c247280816410ac84ea0c925b84'}),
  Object.freeze({ordinal:13,name:'staff_root_recovery_pg17.sql',bytes:100804,sha256:'17c5962477eb9ec4d4a9977ca79e46a9168aa4110cfe2820b5bb0966e0b0bb36'}),
- Object.freeze({ordinal:14,name:'floor_web_push_pg17.sql',bytes:8863,sha256:'39f19c6072e912cfaa8dfd162edcbc871f4fe28eb4c268fd108439a3abd4adcb'})
+ Object.freeze({ordinal:14,name:'floor_web_push_pg17.sql',bytes:8863,sha256:'39f19c6072e912cfaa8dfd162edcbc871f4fe28eb4c268fd108439a3abd4adcb'}),
+ Object.freeze({ordinal:15,name:'staff_root_initial_enrollment_pg17.sql',bytes:6511,sha256:'7e84623018eaef5ea7d758b074429b1c54f8e0804162458ebf01974708cd775c'})
 ]);
 export const H1_DELTA_MANIFEST_SHA256=sha256(stableStringify(H1_DELTA_ENTRIES));
 export const H1_DELTA_LEDGER=Object.freeze(H1_DELTA_ENTRIES.map(({ordinal,name,sha256})=>

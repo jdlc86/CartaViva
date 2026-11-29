@@ -16,7 +16,7 @@ const verify=(value)=>{const bytes=Buffer.from(JSON.stringify(value));return ver
  sha:release,expected,genesis,now:Date.parse('2026-11-29T00:00:00Z'),binding:{manifestSha256:H1_DELTA_MANIFEST_SHA256,resultSha256:sha256(bytes)}});};
 test('H1 delta pins the reviewed SQL, ordered ledger and original genesis',()=>{
  const sql=buildH1DeltaSql(process.cwd());
- assert.equal([...sql.matchAll(/^COMMIT;$/gm)].length,14);
+ assert.equal([...sql.matchAll(/^COMMIT;$/gm)].length,15);
  assert.equal(verifyAppliedH1DeltaLedger('sabora_h1_delta_ledger:'+JSON.stringify(H1_DELTA_LEDGER)+'\nsabora_h1_delta_catalog_ledger_verified\n').appliedLedgerSha256,H1_DELTA_LEDGER_SHA256);
  assert.throws(()=>verifyAppliedH1DeltaLedger('sabora_h1_delta_ledger:[]\nsabora_h1_delta_catalog_ledger_verified\n'),/ledger_mismatch/);
 });
@@ -31,7 +31,7 @@ test('V2 refuses enabled H1 capabilities without a pinned delta and rejects part
  for(const key of Object.keys(features))
   assert.throws(()=>assertH1DeltaSelection({features:{...features,[key]:false}},binding),/v2_h1_runtime_profile_incomplete/);
  assert.throws(()=>assertH1DeltaSelection({features:{...features,staffRevocation:true}},binding),/v2_h1_runtime_profile_incomplete/);
- assert.equal(verify(result).count,14);
+ assert.equal(verify(result).count,15);
  for(const patch of [{ledger:H1_DELTA_LEDGER.slice(0,-1)},{releaseSha:'f'.repeat(40)},
   {genesisResultSha256:'f'.repeat(64)},{status:'unknown-stop-reconcile'},{completedAt:'2026-11-23T00:00:00.000Z'}])
   assert.throws(()=>verify({...result,...patch}),/v2_h1_delta_result_scope/);

@@ -311,6 +311,11 @@
         {
           "surface": "management",
           "path": "apps/management/src/views/RootBootstrapForm.tsx",
+          "marker": "Registrar primera passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/RootBootstrapForm.tsx",
           "marker": "Activar ROOT con passkey"
         },
         {
@@ -340,6 +345,14 @@
         }
       ],
       "api": [
+        {
+          "path": "apps/api/src/staff-identity-lifecycle-composition.mjs",
+          "marker": "enrollment:rootEnrollment,root:true"
+        },
+        {
+          "path": "apps/api/src/staff-root-initial-enrollment.mjs",
+          "marker": "createRootInitialEnrollment"
+        },
         {
           "path": "apps/api/src/staff-passkey-session.mjs",
           "marker": "createStaffPasskeySession"
@@ -418,6 +431,11 @@
         {
           "kind": "browser-management",
           "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Registrar primera passkey"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
           "marker": "Activar ROOT con passkey"
         }
       ],
@@ -427,7 +445,7 @@
         "Ejecutar AP-01 a AP-09 y Resend en el primer despliegue ficticio autorizado",
         "Obtener la aceptación del propietario"
       ],
-      "note": "S55 R2 conecta la recuperación pública del mismo ROOT, el ciclo distribuible V2 y el trabajador de invitaciones. PostgreSQL conserva el bloqueo en caso de incertidumbre, revalida escrituras al confirmar y conserva hashes y recibos sin secretos. El ensayo usa la PWA de Gestión y proveedores simulados. El informe SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md registra el inventario, las pruebas y los límites de la evidencia."
+      "note": "R3 añade la preparación de Auth vacío, la emisión DBA de la concesión y la primera passkey de ROOT desde Gestión. El ensayo utiliza PostgreSQL 17, la PWA publicada en Chromium y un proveedor Auth simulado. Los requisitos de recuperación de R2 y la aceptación operativa de identidad conservan sus pendientes. Véase SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md."
     }
   ]
 }

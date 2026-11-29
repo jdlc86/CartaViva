@@ -8,6 +8,7 @@ import {createStaffInviteeEmailHasher} from './staff-lifecycle-capability.mjs';
 import {createStaffVerifiedEnrollmentCandidate,STAFF_ENROLLMENT_LOGIN}
  from './staff-verified-enrollment-candidate.mjs';
 import {createStaffInvitationWorkerCandidate} from './staff-invitation-worker-candidate.mjs';
+import {createRootInitialEnrollment,ROOT_INITIAL_ENROLLMENT_ROUTINE} from './staff-root-initial-enrollment.mjs';
 
 const ROOT_ROUTINE=['sabora.consume_root_bootstrap_candidate(uuid,uuid,uuid,text,bigint,bigint,text,text)',
  'sabora_root_bootstrap_fn_owner'];
@@ -30,9 +31,12 @@ export async function createVerifiedStaffIdentityLifecycleCandidate({origin,issu
   keys.slice(0,index).some(previous=>timingSafeEqual(previous,key))))throw denied();
  const rootBoot=createStaffRootBootstrapCandidate({pool:bootstrap?.pool,databaseRole:bootstrap?.expectedLogin,
   expectedUserId:bootstrap?.expectedUserId});
+ const rootEnrollment=createRootInitialEnrollment({...bootstrap,origin,issuer,getTrustedKeys,ticketSecret:enrollment.secret});
  const verifyBootstrap=()=>preflightStaffRestrictedIdentity({pool:bootstrap.pool,role:bootstrap.expectedLogin,
-  routines:[ROOT_ROUTINE],tables:['root_bootstrap_grants','root_bootstrap_receipt','staff_members','admin_write_ownership'],
+  routines:[ROOT_ROUTINE,[ROOT_INITIAL_ENROLLMENT_ROUTINE,ROOT_ROUTINE[1]]],
+  tables:['root_bootstrap_grants','root_bootstrap_receipt','staff_members','admin_write_ownership'],
   requiredTriggers:[['root_bootstrap_receipt','root_bootstrap_receipt_immutable',false],
+   ['root_bootstrap_receipt','root_bootstrap_receipt_requires_passkey',false],
    ['root_bootstrap_receipt','root_bootstrap_receipt_no_truncate',false]]});
  const verifyEnrollment=()=>preflightStaffRestrictedIdentity({pool:enrollment.pool,role:STAFF_ENROLLMENT_LOGIN,
   routines:ENROLLMENT_ROUTINES,tables:['staff_enrollments','staff_directory_contacts','staff_members',
@@ -54,6 +58,7 @@ export async function createVerifiedStaffIdentityLifecycleCandidate({origin,issu
    normal.register(app,{forRoles});
    registerStaffEnrollmentHttpCandidate(app,{origin,secret:enrollment.cookieSecret,enrollment:accepted,
     exchangeInvitation:enrollment.exchangeInvitation});
+   registerStaffEnrollmentHttpCandidate(app,{origin,secret:enrollment.cookieSecret,enrollment:rootEnrollment,root:true});
   },
   start:()=>invitationWorker.start(),
   wakeInvitations:()=>invitationWorker.tick(),

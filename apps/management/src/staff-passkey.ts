@@ -48,6 +48,21 @@ export async function readStaffSession() {
 
 export type RootBootstrapGrant = {grantId: string; authorizationCode: string};
 
+export function supportsPasskeyRegistration() {
+  return window.isSecureContext && typeof PublicKeyCredential !== 'undefined' &&
+    typeof PublicKeyCredential.parseCreationOptionsFromJSON === 'function' &&
+    typeof PublicKeyCredential.prototype.toJSON === 'function';
+}
+
+export async function createStaffPasskey(options: PublicKeyCredentialCreationOptionsJSON) {
+  if (options?.rp?.id !== window.location.hostname ||
+      options.authenticatorSelection?.userVerification !== 'required') throw new StaffAuthenticationError(503);
+  const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
+  const credential = await navigator.credentials.create({publicKey});
+  if (!(credential instanceof PublicKeyCredential)) throw new DOMException('cancelled', 'NotAllowedError');
+  return credential.toJSON();
+}
+
 export async function signInWithStaffPasskey(grant?: RootBootstrapGrant) {
   const response = await authRequest('options', {method: 'POST'});
   const {options} = await response.json();

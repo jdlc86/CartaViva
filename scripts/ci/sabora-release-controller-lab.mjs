@@ -555,7 +555,7 @@ try{
  assert.equal(result.details.genesis.sqlSourceSha,a.sha);
  assert.equal(hashFile(join(P.evidence,'sql-genesis-'+a.sha+'.json')),binding.sqlResultSha256);
  assert.equal(result.details.genesis.realUsersAllowed,false);
- assert.equal(result.details.genesis.delta.count,14);
+ assert.equal(result.details.genesis.delta.count,15);
  assert.equal(result.details.genesis.delta.appliedLedgerSha256,H1_DELTA_LEDGER_SHA256);
  assert.equal(result.details.genesis.delta.resultSha256,hashFile(deltaPath));
  assert.equal(parse(genesisMarker).sqlDeltaResultSha256,hashFile(deltaPath));

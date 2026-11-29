@@ -5,12 +5,13 @@ type Action='accept'|'options'|'register'|'cancel';
 export class EnrollmentError extends Error{
   constructor(readonly status:number){super('staff_enrollment_failed');}
 }
-export function createStaffEnrollmentGateway(fetchImpl:typeof fetch){
+export function createStaffEnrollmentGateway(fetchImpl:typeof fetch,root=false){
   if(typeof fetchImpl!=='function')throw new EnrollmentError(503);
+  const path=root?'/api/v1/staff/root-enrollment':ROOT;
   return Object.freeze({
     async request(action:Action,body:unknown){
       if(!['accept','options','register','cancel'].includes(action))throw new EnrollmentError(400);
-      const response=await fetchImpl(ROOT+'/'+action,{method:'POST',credentials:'same-origin',
+      const response=await fetchImpl(path+'/'+action,{method:'POST',credentials:'same-origin',
         cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
         headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       if(!response.ok)throw new EnrollmentError(response.status);

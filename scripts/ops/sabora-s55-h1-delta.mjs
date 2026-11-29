@@ -26,7 +26,7 @@ const guard=rows=>`DO $s55_delta$ DECLARE actual jsonb; BEGIN
 END; $s55_delta$;
 `;
 const createLedger=`CREATE TABLE ${table} (
- ordinal integer PRIMARY KEY CHECK(ordinal BETWEEN 1 AND 14),
+ ordinal integer PRIMARY KEY CHECK(ordinal BETWEEN 1 AND ${H1_DELTA_ENTRIES.length}),
  name text NOT NULL UNIQUE,sha256 text NOT NULL CHECK(sha256 ~ '^[a-f0-9]{64}$'),
  application_count integer NOT NULL DEFAULT 1 CHECK(application_count=1),
  applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
@@ -129,6 +129,24 @@ DO $s55_catalog_5$ BEGIN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_5'; END IF;
 END; $s55_catalog_5$;
 SELECT 'sabora_s55_floor_push_nonsuperuser_verified';
+
+DO $s55_catalog_6$ BEGIN
+ IF (SELECT count(*)=2 AND bool_and(p.prosecdef
+  AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+  AND pg_get_userbyid(p.proowner)='sabora_root_bootstrap_fn_owner'
+  AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+  AND NOT has_function_privilege('authenticated',p.oid,'EXECUTE')
+  AND NOT has_function_privilege('service_role',p.oid,'EXECUTE'))
+ FROM pg_catalog.pg_proc p WHERE p.oid IN (
+  'sabora.root_bootstrap_enrollment_candidate(text,uuid,uuid,uuid,uuid,text,uuid,bigint,text)'::regprocedure,
+  'sabora.require_root_initial_registration_candidate()'::regprocedure)) IS DISTINCT FROM TRUE
+ OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_trigger
+  WHERE tgrelid='sabora.root_bootstrap_receipt'::regclass
+  AND tgname='root_bootstrap_receipt_requires_passkey' AND tgenabled='O'
+  AND tgfoid='sabora.require_root_initial_registration_candidate()'::regprocedure) THEN
+  RAISE EXCEPTION 'sabora_h1_delta_catalog_check_6'; END IF;
+END; $s55_catalog_6$;
+SELECT 'sabora_s55_initial_root_nonsuperuser_verified';
 `;
 const ledgerSelect=`SELECT COALESCE(jsonb_agg(jsonb_build_object('ordinal',ordinal,'name',name,
  'sha256',sha256,'application_count',application_count) ORDER BY ordinal),'[]'::jsonb) FROM ${table}`;
@@ -182,7 +200,7 @@ const GENESIS_MANIFEST_SHA256='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf52
 const GENESIS_LEDGER_SHA256='af02a33a5595a7f95c809631e793450be67cd743a573d9c3271f0b20d13a35e5';
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 export function assertH1DeltaApproval(env,sha,scope='explicit-first-test-h1-delta'){
- if(!['explicit-first-test-h1-delta','explicit-first-test-h1-runtime-provision'].includes(scope))stop('invalid_sql_scope');
+ if(!['explicit-first-test-h1-delta','explicit-first-test-h1-runtime-provision','explicit-first-test-root-grant'].includes(scope))stop('invalid_sql_scope');
  if(!/^[a-f0-9]{40}$/.test(sha||'')||
   env.SABORA_S55_SQL_APPROVAL!==scope||
   env.SABORA_S55_APPROVED_RELEASE_SHA!==sha||

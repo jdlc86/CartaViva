@@ -379,7 +379,8 @@ async function materializeStaffIdentity({config,staff,readSecret,staffSigningVal
  const keyring=createStaffInvitationKeyringCandidate({activeKeyId,keys:custody});
  for(const entry of custody)entry.key.fill(0);
  const lifecycle=staff.identityLifecycle,recovery=staff.rootRecovery;
- lifecycle.bootstrap.expectedUserId=identity.rootUserId;
+ Object.assign(lifecycle.bootstrap,{expectedUserId:identity.rootUserId,
+  provider:providerFor({subjectId:identity.rootUserId,email:rootAuthEmail})});
  for(const name of ['firstAdmin','admin','enrollment'])Object.assign(lifecycle[name],signing[name]);
  Object.assign(lifecycle.enrollment,{cookieSecret:enrollmentCookie,provider:invitation.provider,
   exchangeInvitation:invitation.exchangeInvitation});

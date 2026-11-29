@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {createHash,generateKeyPairSync,randomBytes,randomUUID,sign,verify} from 'node:crypto';
+import {createHash,createPublicKey,generateKeyPairSync,randomBytes,randomUUID,sign,verify} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -18,6 +18,9 @@ import {createPublicRootRecoveryCandidate} from '../../apps/api/src/staff-root-r
 import {hashRootCredentialId} from '../../apps/api/src/staff-root-credential-id.mjs';
 import {createRootRecoveryKernelCandidate,generateRootRecoveryCode,generateRootRecoveryToken,ROOT_MUTATION_PROOF_SQL,ROOT_RECOVERY_LOGIN,ROOT_RECOVERY_SQL} from '../../apps/api/src/staff-root-recovery-candidate.mjs';
 import {ROOT_BOOTSTRAP_SQL} from '../../apps/api/src/staff-root-bootstrap-candidate.mjs';
+import {createRootInitialEnrollment,ROOT_INITIAL_ENROLLMENT_ROUTINE} from '../../apps/api/src/staff-root-initial-enrollment.mjs';
+import {ROOT_INITIAL_ENROLLMENT_PATH} from '../../apps/api/src/staff-enrollment-http-candidate.mjs';
+import {buildInitialRootGrantSql,createInitialRootAuthOperator,createInitialRootGrant,readInitialRootGrantResult} from '../ops/sabora-s55-root-bootstrap.mjs';
 import {createStaffPasskeySession} from '../../apps/api/src/staff-passkey-session.mjs';
 import {createStaffProtectedHooksFromPool} from '../../apps/api/src/staff-protected-hooks-from-pool.mjs';
 import {createStaffLifecycleDirectoryCapabilityIssuer,createStaffInviteeEmailHasher} from '../../apps/api/src/staff-lifecycle-capability.mjs';
@@ -45,9 +48,10 @@ const {Pool}=createRequire(import.meta.url)(modulePath);
 const Fastify=createRequire(new URL('../../apps/api/package.json',import.meta.url))('fastify');
 const admin=new Pool({connectionString:url.href});
 const login='sabora_ci_root_bootstrap',reader='sabora_ci_root_bootstrap_reader',password='sabora_ci_bootstrap_ephemeral';
-const rootId=randomUUID(),otherId=randomUUID(),grantId=randomUUID(),expiredId=randomUUID(),otherGrantId=randomUUID();
-const code=randomBytes(32).toString('base64url');
-const verifier=createHash('sha256').update(code,'utf8').digest();
+const dba='sabora_ci_root_initial_dba';
+const rootId=randomUUID(),otherId=randomUUID(),expiredId=randomUUID(),otherGrantId=randomUUID();
+const grant=createInitialRootGrant(rootId),{grantId,authorizationCode:code}=grant;
+const verifier=Buffer.from(grant.verifier,'hex');
 const normalLogin='sabora_ci_first_admin_normal',ownershipLogin='sabora_ci_first_admin_ownership';
 const firstKey='staff_first_admin_bootstrap_ci',normalKey='staff_first_admin_normal_ci',ownershipKey='staff_first_admin_owner_ci';
 const firstSecret=randomBytes(32),normalSecret=randomBytes(32),ownershipSecret=randomBytes(32);
@@ -57,8 +61,8 @@ const dispatchLogin='sabora_ci_first_admin_dispatch',custodyKey=randomBytes(32),
 const keyring={active:()=>({keyId:custodyKeyId,key:custodyKey}),resolveKey:id=>id===custodyKeyId?custodyKey:null};
 const recoverySigning=randomBytes(32),recoveryFactors=randomBytes(32),recoveryKey='ci_root_recovery_key';
 const mailSigning=randomBytes(32),mailKey='ci_root_mail_worker_key';
-const genesisCredential=Buffer.from('fixture-root-primary').toString('base64url');
-let pool,staffPool,firstPool,normalPool,ownershipPool,enrollmentPool,dispatchPool,recoveryPool,mailPool;
+let genesisCredential=Buffer.from('unregistered').toString('base64url');
+let pool,dbaPool,staffPool,firstPool,normalPool,ownershipPool,enrollmentPool,dispatchPool,recoveryPool,mailPool;
 const connection=role=>{const u=new URL(url);u.username=role;u.password=password;return u.href;};
 
 test.before(async()=>{
@@ -68,7 +72,7 @@ test.before(async()=>{
  for(const filename of ['staff_invitation_outbox_schema_pg17.sql','staff_invitation_custody_pg17.sql',
   'staff_invitation_custody_restricted_pg17.sql','staff_invitation_dispatch_envelope_pg17.sql',
   'staff_invitation_directory_outbox_pg17.sql','staff_invitation_worker_pg17.sql',
-  'staff_first_admin_durable_pg17.sql','staff_root_recovery_pg17.sql'])
+  'staff_first_admin_durable_pg17.sql','staff_root_recovery_pg17.sql','staff_root_initial_enrollment_pg17.sql'])
   {
    const sql=await readFile(new URL('../../docs/security/sql-candidates/'+filename,import.meta.url),'utf8');
    try{await admin.query(sql);}catch(error){
@@ -78,16 +82,17 @@ test.before(async()=>{
   }
  await admin.query(`CREATE ROLE ${login} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '${password}';
  CREATE ROLE ${reader} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '${password}';
- GRANT USAGE ON SCHEMA sabora TO ${login},${reader};
- GRANT EXECUTE ON FUNCTION sabora.consume_root_bootstrap_candidate(uuid,uuid,uuid,text,bigint,bigint,text,text) TO ${login};
+ CREATE ROLE ${dba} LOGIN NOINHERIT NOSUPERUSER BYPASSRLS NOCREATEDB CREATEROLE NOREPLICATION PASSWORD '${password}';
+ GRANT USAGE ON SCHEMA sabora TO ${login},${reader},${dba};
+ GRANT EXECUTE ON FUNCTION sabora.consume_root_bootstrap_candidate(uuid,uuid,uuid,text,bigint,bigint,text,text),
+  ${ROOT_INITIAL_ENROLLMENT_ROUTINE} TO ${login};
+ GRANT SELECT ON sabora.admin_write_ownership,sabora.staff_members,sabora.root_bootstrap_receipt TO ${dba};
+ GRANT UPDATE(owner_user_id) ON sabora.admin_write_ownership TO ${dba};
+ GRANT SELECT,INSERT,UPDATE ON sabora.root_bootstrap_grants TO ${dba};
  GRANT SELECT(user_id,role,state) ON sabora.staff_members TO ${reader};
  CREATE POLICY ci_root_bootstrap_reader ON sabora.staff_members FOR SELECT TO ${reader} USING(true)`);
- await admin.query(`INSERT INTO sabora.root_bootstrap_grants(id,expected_user_id,verifier,issued_at,expires_at)
- VALUES($1,$2,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '10 minutes'),
- ($4,$2,$3,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute'),
- ($5,$6,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '10 minutes')`,
- [grantId,rootId,verifier,expiredId,otherGrantId,otherId]);
  pool=new Pool({connectionString:connection(login),max:4});
+ dbaPool=new Pool({connectionString:connection(dba),max:2});
  staffPool=new Pool({connectionString:connection(reader)});
  for(const role of [FIRST_ADMIN_BOOTSTRAP_LOGIN,normalLogin,ownershipLogin,STAFF_ENROLLMENT_LOGIN,dispatchLogin]){
   await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '${password}'`);
@@ -128,7 +133,7 @@ test.before(async()=>{
   mailPool=new Pool({connectionString:connection(ROOT_MAIL_LOGIN),max:4});
 
 });
-test.after(async()=>{await Promise.allSettled([pool?.end(),staffPool?.end(),firstPool?.end(),normalPool?.end(),ownershipPool?.end(),enrollmentPool?.end(),dispatchPool?.end(),recoveryPool?.end(),mailPool?.end()]);await admin.end();});
+test.after(async()=>{await Promise.allSettled([pool?.end(),dbaPool?.end(),staffPool?.end(),firstPool?.end(),normalPool?.end(),ownershipPool?.end(),enrollmentPool?.end(),dispatchPool?.end(),recoveryPool?.end(),mailPool?.end()]);await admin.end();});
 
 test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, revocation and ownership closure',{timeout:180_000},async()=>{
  const issuer='https://root-bootstrap-ci.test/auth/v1',origin='https://localhost:4189';
@@ -136,8 +141,44 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
  const jwk={...publicKey.export({format:'jwk'}),alg:'RS256',use:'sig',kid:'ci-root'};
  const challenges=new Map(),sessions=new Map(),registrations=new Map();
  let loseRegistrationResponse=false;
- const rootKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ let rootPublicKey;
+ const initialEmail='initial-root@demo.invalid',intentId=randomUUID(),providerProof=randomBytes(32).toString('base64url');
+ const authUsers=[];
+ let authCreates=0,proofGenerated=false,proofRedeemed=false,initialRegistrationCalls=0;
+ let loseInitialRegistrationResponse=false;
+ const providerCredentialIds=[];
+ const authOperator=createInitialRootAuthOperator({email:initialEmail,intentId,secretKey:'sb_secret_ci_only_fixture_never_remote',
+  fetchImpl:async(target,request)=>{
+   const {pathname,search}=new URL(target);
+   assert.equal(request.redirect,'error');
+   if(pathname.endsWith('/admin/users')&&request.method==='GET'){
+    assert.equal(search,'?page=1&per_page=2');
+    return Response.json({users:authUsers});
+   }
+   if(pathname.endsWith('/admin/users')&&request.method==='POST'){
+    const body=JSON.parse(request.body);
+    assert.deepEqual(body,{email:initialEmail,email_confirm:true,app_metadata:{sabora_initial_root_intent:intentId}});
+    authCreates++;
+    authUsers.push({id:rootId,email:body.email,email_confirmed_at:new Date().toISOString(),is_anonymous:false,
+     app_metadata:body.app_metadata});
+    throw Error('fixture_auth_create_response_lost');
+   }
+   if(pathname.endsWith('/admin/users/'+rootId))return Response.json(authUsers[0]);
+   assert.ok(pathname.endsWith('/admin/generate_link'));
+   const body=JSON.parse(request.body);
+   assert.deepEqual(body,{type:'recovery',email:initialEmail,redirect_to:'https://gestion-sabora.allaiso.com:8443'});
+   proofGenerated=true;proofRedeemed=false;
+   return Response.json({...authUsers[0],verification_type:'recovery',redirect_to:body.redirect_to,hashed_token:providerProof});
+  }});
  const enc=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+ const authToken=(uid,sid,method)=>{
+  const now=Math.floor(Date.now()/1000);
+  const msg=enc({typ:'JWT',alg:'RS256',kid:jwk.kid})+'.'+enc({iss:issuer,aud:'authenticated',
+   sub:uid,role:'authenticated',iat:now,exp:now+120,is_anonymous:false,session_id:sid,amr:[{method,timestamp:now}]});
+  const token=msg+'.'+sign('RSA-SHA256',Buffer.from(msg),privateKey).toString('base64url');
+  sessions.set(token,uid);
+  return token;
+ };
  const provider={
   async options(){
    const id=randomUUID(),challenge=randomBytes(32).toString('base64url');
@@ -154,15 +195,9 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
     const authenticator=Buffer.from(credential.response.authenticatorData,'base64url');
     const clientData=Buffer.from(credential.response.clientDataJSON,'base64url');
     if(uid!==rootId||credential.id!==genesisCredential||!authenticator.subarray(0,32).equals(createHash('sha256').update(new URL(origin).hostname).digest())||
-     !verify('sha256',Buffer.concat([authenticator,createHash('sha256').update(clientData).digest()]),rootKeys.publicKey,Buffer.from(credential.response.signature,'base64url')))return null;
+     !rootPublicKey||!verify('sha256',Buffer.concat([authenticator,createHash('sha256').update(clientData).digest()]),rootPublicKey,Buffer.from(credential.response.signature,'base64url')))return null;
    }
-   const now=Math.floor(Date.now()/1000);
-   const sid=randomUUID();
-   const msg=enc({typ:'JWT',alg:'RS256',kid:jwk.kid})+'.'+enc({iss:issuer,aud:'authenticated',
-    sub:uid,role:'authenticated',iat:now,exp:now+120,is_anonymous:false,session_id:sid,
-    amr:[{method:'passkey',timestamp:now}]});
-   const token=msg+'.'+sign('RSA-SHA256',Buffer.from(msg),privateKey).toString('base64url');
-   sessions.set(token,uid);return {access_token:token};
+   return {access_token:authToken(uid,randomUUID(),'passkey')};
   },
   async registrationOptions(token){
    assert.equal(sessions.get(token),rootId);
@@ -183,6 +218,33 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   },
   async user(token){return sessions.has(token)?{id:sessions.get(token)}:null;},
   async logout(token){return sessions.delete(token);}
+ };
+ let initialSessionId,initialAccessToken;
+ const initialProvider={
+  async exchangeRecoveryProof(proof){
+   if(!proofGenerated||proofRedeemed||proof!==providerProof)return null;
+   proofRedeemed=true;
+   initialSessionId=randomUUID();
+   initialAccessToken=authToken(rootId,initialSessionId,'otp');
+   return {accessToken:initialAccessToken};
+  },
+  async user(token){return sessions.get(token)===rootId?authUsers[0]:null;},
+  async listPasskeys(subject){assert.equal(subject,rootId);return [...providerCredentialIds];},
+  async registrationOptions(token){
+   assert.equal(token,initialAccessToken);
+   const response=await provider.registrationOptions(token);
+   response.options.authenticatorSelection={residentKey:'required',userVerification:'preferred'};
+   return response;
+  },
+  async verifyRegistration(token,id,credential){
+   initialRegistrationCalls++;
+   const {id:receipt}=await provider.verifyRegistration(token,id,credential);
+   if(loseInitialRegistrationResponse)throw Error('fixture_remote_registration_ack_lost');
+   genesisCredential=credential.rawId;
+   rootPublicKey=createPublicKey({key:Buffer.from(credential.response.publicKey,'base64url'),format:'der',type:'spki'});
+   providerCredentialIds.push(receipt);
+   return {id:receipt};
+  }
  };
  const recoveryConfig={pool:recoveryPool,keyId:recoveryKey,signingSecret:recoverySigning,factorSecret:recoveryFactors};
  const rootKernel=createRootRecoveryKernelCandidate(recoveryConfig);
@@ -215,7 +277,7 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
    registrationOptions:token=>enrollmentProvider.registrationOptions(token),
    verifyRegistration:(...args)=>enrollmentProvider.verifyRegistration(...args)}};
  const staffIdentity=await createVerifiedStaffIdentityLifecycleCandidate({origin,issuer,getTrustedKeys:async()=>[jwk],
-  bootstrap:{pool,expectedLogin:login,expectedUserId:rootId},
+  bootstrap:{pool,expectedLogin:login,expectedUserId:rootId,provider:initialProvider},
   firstAdmin:{pool:firstPool,expectedLogin:FIRST_ADMIN_BOOTSTRAP_LOGIN,keyId:firstKey,secret:firstSecret},
   admin:{pool:normalPool,expectedLogin:normalLogin,keyId:normalKey,secret:normalSecret},
   enrollment:enrollmentConfig,invitationDispatch,keyring,emailHashSecret,issueRootMutationProof:rootKernel.issueMutationProof});
@@ -257,8 +319,99 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
  }
  try{
   const apiOrigin=await app.listen({host:'127.0.0.1',port:0});
-  // The provider fixture signs JWTs and consumes challenges; it does not
-  // implement actual WebAuthn cryptographic verification or hosted Auth.
+  assert.deepEqual(authUsers,[]);
+  assert.equal((await admin.query('SELECT count(*)::integer AS n FROM sabora.root_bootstrap_grants')).rows[0].n,0);
+  await assert.rejects(authOperator.prepare(),/fixture_auth_create_response_lost/);
+  await assert.rejects(authOperator.prepare(),/sabora_root_bootstrap_operator_stop/);
+  assert.equal(authCreates,1);
+  const subject=await authOperator.verify();
+  assert.equal(subject.subjectId,rootId);
+  await assert.rejects(authOperator.verify(otherId),/sabora_root_bootstrap_operator_stop/);
+  const initialPost=(path,body,cookie,requestOrigin=origin)=>app.inject({method:'POST',url:ROOT_INITIAL_ENROLLMENT_PATH+path,
+   payload:body,headers:{host:new URL(origin).host,origin:requestOrigin,...(cookie?{cookie}:{})}});
+  const issue=async(selection,issuerPool=dbaPool)=>{
+   const client=await issuerPool.connect();
+   try{
+    const result=await client.query({text:buildInitialRootGrantSql(selection),rowMode:'array'});
+    return readInitialRootGrantResult(result.at(-1).rows[0][0]);
+   }catch(error){
+    await client.query('ROLLBACK');
+    throw error;
+   }finally{
+    client.release();
+   }
+  };
+  // Use a separate disposable negative grant to demonstrate an uncertain
+  // provider write, then remove only that fixture before the real browser case.
+  const uncertainGrant=createInitialRootGrant(rootId);
+  assert.equal((await issue(uncertainGrant)).phase,'enroll');
+  const uncertainProof=await authOperator.registrationProof(rootId);
+  const unsafe={enrollmentId:uncertainGrant.grantId,authorizationCode:uncertainGrant.authorizationCode,authProof:uncertainProof};
+  assert.equal((await initialPost('/accept',unsafe,undefined,'https://untrusted.invalid')).statusCode,403);
+  assert.equal((await initialPost('/accept',{...unsafe,authorizationCode:code})).statusCode,403);
+  assert.equal(proofRedeemed,false);
+  const acceptedFixture=await initialPost('/accept',unsafe);
+  assert.equal(acceptedFixture.statusCode,200);
+  assert.deepEqual(acceptedFixture.json(),{enrollmentId:uncertainGrant.grantId,state:'accepted'});
+  const enrollmentCookie=acceptedFixture.headers['set-cookie'].split(';')[0];
+  assert.match(acceptedFixture.headers['set-cookie'],/^__Host-sabora-root-initial-enrollment=.+; Secure; HttpOnly; SameSite=Strict$/);
+  for(const headers of [{},{authorization:'Bearer '+initialAccessToken}]){
+   const beforeRoot=await app.inject({method:'GET',url:auth+'/session',
+    headers:{host:new URL(origin).host,origin,cookie:enrollmentCookie,...headers}});
+   assert.equal(beforeRoot.statusCode,401);
+  }
+  assert.equal((await attempt(rootId,uncertainGrant.grantId,uncertainGrant.authorizationCode)).statusCode,401);
+  const fixtureOptions=await initialPost('/options',{},enrollmentCookie);
+  assert.equal(fixtureOptions.statusCode,200);
+  assert.equal(fixtureOptions.json().options.authenticatorSelection.userVerification,'required');
+  const fixtureId=Buffer.from(genesisCredential,'base64url');
+  const fixtureData=Buffer.alloc(55+fixtureId.length+1);
+  createHash('sha256').update(new URL(origin).hostname).digest().copy(fixtureData);
+  fixtureData.writeUInt16BE(fixtureId.length,53);
+  fixtureId.copy(fixtureData,55);
+  const attestation=flags=>{
+   fixtureData[32]=flags;
+   return Buffer.concat([Buffer.from([0xa3]),Buffer.from('63666d74646e6f6e656761747453746d74a068617574684461746158','hex'),
+    Buffer.from([fixtureData.length]),fixtureData]).toString('base64url');
+  };
+  const registrationFixture={ticket:fixtureOptions.json().ticket,correlationId:randomUUID(),credential:{
+   id:genesisCredential,rawId:genesisCredential,type:'public-key',response:{
+    clientDataJSON:enc({origin,type:'webauthn.create',challenge:fixtureOptions.json().options.challenge}),
+    attestationObject:attestation(0x41)
+   }}};
+  assert.equal((await initialPost('/register',registrationFixture,enrollmentCookie)).statusCode,403);
+  assert.equal(initialRegistrationCalls,0);
+  registrationFixture.credential.response.attestationObject=attestation(0x45);
+  loseInitialRegistrationResponse=true;
+  assert.equal((await initialPost('/register',registrationFixture,enrollmentCookie)).statusCode,503);
+  assert.equal((await initialPost('/register',registrationFixture,enrollmentCookie)).statusCode,403);
+  const afterRestart=createRootInitialEnrollment({pool,expectedLogin:login,expectedUserId:rootId,provider:initialProvider,
+   origin,issuer,getTrustedKeys:async()=>[jwk],ticketSecret:randomBytes(32)});
+  const restarted={enrollmentId:uncertainGrant.grantId,grantKey:uncertainGrant.verifier,accessToken:initialAccessToken,expiresAt:Date.now()+30000};
+  await assert.rejects(afterRestart.registrationOptions(restarted),e=>e.code==='42501');
+  assert.equal(initialRegistrationCalls,1);
+  const uncertainRow=await admin.query('SELECT registration_challenge,registration_receipt FROM sabora.root_bootstrap_grants WHERE id=$1',
+   [uncertainGrant.grantId]);
+  assert.ok(uncertainRow.rows[0].registration_challenge);
+  assert.equal(uncertainRow.rows[0].registration_receipt,null);
+  await admin.query("UPDATE sabora.root_bootstrap_grants SET issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1",
+   [uncertainGrant.grantId]);
+  await assert.rejects(issue(grant),e=>e.code==='42501');
+  assert.equal((await admin.query('SELECT count(*)::integer AS n FROM sabora.staff_members')).rows[0].n,0);
+  await admin.query('DELETE FROM sabora.root_bootstrap_grants WHERE id=$1',[uncertainGrant.grantId]);
+  loseInitialRegistrationResponse=false;
+  await assert.rejects(issue(grant,pool),e=>e.code==='42501');
+  const issuance=await Promise.allSettled([issue(grant),issue(grant)]);
+  assert.deepEqual(issuance.map(x=>x.status).sort(),['fulfilled','rejected']);
+  assert.equal(issuance.find(x=>x.status==='fulfilled').value.phase,'enroll');
+  assert.equal(issuance.find(x=>x.status==='rejected').reason.code,'42501');
+  const proof=await authOperator.registrationProof(rootId);
+  await admin.query(`INSERT INTO sabora.root_bootstrap_grants(id,expected_user_id,verifier,issued_at,expires_at)
+   VALUES($1,$2,$3,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute'),
+   ($4,$5,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '10 minutes')`,
+  [expiredId,rootId,verifier,otherGrantId,otherId]);
+  assert.equal((await initialPost('/accept',{enrollmentId:expiredId,authorizationCode:code,authProof:proof})).statusCode,403);
+  assert.equal((await initialPost('/accept',{enrollmentId:otherGrantId,authorizationCode:code,authProof:proof})).statusCode,403);
   assert.equal((await attempt(rootId,grantId,code,'/verify')).statusCode,403);
   assert.equal((await attempt(otherId,grantId,code)).statusCode,401);
   assert.equal((await attempt(otherId,otherGrantId,code)).statusCode,401);
@@ -273,15 +426,39 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   const {chromium}=await import(pathToFileURL(process.env.SABORA_CI_PLAYWRIGHT_MODULE).href);
   browser=await chromium.launch({headless:true});
   const candidates=[];
+  let browserCredential;
   for(let index=0;index<2;index++){
    const context=await browser.newContext({serviceWorkers:'block',ignoreHTTPSErrors:true}),page=await context.newPage();
    const cdp=await context.newCDPSession(page);
    await cdp.send('WebAuthn.enable');
    const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
-   await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:{credentialId:Buffer.from(genesisCredential,'base64url').toString('base64'),privateKey:rootKeys.privateKey.export({format:'der',type:'pkcs8'}).toString('base64'),rpId:new URL(origin).hostname,isResidentCredential:true,signCount:0,userHandle:Buffer.from(rootId).toString('base64')}});
+   assert.deepEqual((await cdp.send('WebAuthn.getCredentials',{authenticatorId})).credentials,[]);
    await page.goto(origin+'/#alta-root');
    await page.getByLabel('Identificador de concesión').fill(grantId);
    await page.getByLabel('Código de autorización').fill(code);
+   if(index===0){
+    assert.deepEqual(providerCredentialIds,[]);
+    await page.getByLabel('Prueba privada de Auth').fill(proof);
+    const registered=page.waitForResponse(r=>r.url().endsWith(ROOT_INITIAL_ENROLLMENT_PATH+'/register')&&r.request().method()==='POST');
+    await page.getByRole('button',{name:'Registrar primera passkey'}).click();
+    assert.equal((await registered).status(),200);
+    await page.getByText('Passkey registrada. Identifícate de nuevo para activar ROOT.').waitFor();
+    assert.equal(initialRegistrationCalls,2);
+    assert.equal(providerCredentialIds.length,1);
+    const registration=await admin.query('SELECT registration_session,registration_credential,registration_receipt FROM sabora.root_bootstrap_grants WHERE id=$1',[grantId]);
+    assert.deepEqual(registration.rows,[{registration_session:initialSessionId,registration_credential:hashRootCredentialId(genesisCredential),registration_receipt:providerCredentialIds[0]}]);
+    assert.equal((await admin.query('SELECT count(*)::integer AS n FROM sabora.staff_members')).rows[0].n,0);
+    await assert.rejects(staffIdentity.rootBootstrap({grantId,authorizationCode:code,credentialId:genesisCredential,
+     identity:{userId:rootId,sessionId:initialSessionId,expiresAt:Math.floor(Date.now()/1000)+60}}),e=>e.code==='42501');
+    assert.equal((await attempt(rootId,grantId,code,'/bootstrap/root',Buffer.from('unattributed').toString('base64url'))).statusCode,401);
+    assert.equal((await admin.query('SELECT count(*)::integer AS n FROM sabora.staff_members')).rows[0].n,0);
+    [browserCredential]=(await cdp.send('WebAuthn.getCredentials',{authenticatorId})).credentials;
+    assert.ok(browserCredential);
+   }else{
+    // Duplicate the credential generated by Chromium only to race its two
+    // fresh assertions. The positive registration began without a passkey.
+    await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:browserCredential});
+   }
    candidates.push({context,page});
   }
   const attempts=await Promise.all(candidates.map(async ({context,page})=>{
@@ -293,6 +470,7 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   const [{context:rootContext,page:rootPage,response:accepted}]=attempts.filter(({response})=>response.ok());
   const session=await accepted.json();
   assert.equal(session.role,'root');
+  assert.notEqual(session.sessionId,initialSessionId);
   await attempts.find(({response})=>!response.ok()).context.close();
   assert.equal((await attempt(rootId,grantId,code)).statusCode,401);
   assert.deepEqual((await admin.query('SELECT user_id,role,state FROM sabora.staff_members')).rows,
@@ -301,6 +479,7 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   assert.deepEqual(receipt,[{grant_id:grantId,root_user_id:rootId,session_id:session.sessionId}]);
   assert.equal((await admin.query('SELECT credential_hash FROM sabora.root_bootstrap_receipt')).rows[0].credential_hash,hashRootCredentialId(genesisCredential));
   assert.equal((await admin.query('SELECT verifier IS NULL AS erased FROM sabora.root_bootstrap_grants WHERE id=$1',[grantId])).rows[0].erased,true);
+  await assert.rejects(issue(createInitialRootGrant(rootId)),e=>e.code==='42501');
   assert.equal((await admin.query('SELECT owner_user_id FROM sabora.admin_write_ownership WHERE singleton')).rows[0].owner_user_id,null);
   await assert.rejects(admin.query('DELETE FROM sabora.root_bootstrap_receipt'),e=>e.code==='42501');
   await assert.rejects(admin.query("UPDATE sabora.staff_members SET role='admin' WHERE user_id=$1",[rootId]),e=>e.code==='42501');

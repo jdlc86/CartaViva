@@ -1,6 +1,7 @@
 import React,{useRef,useState} from 'react';
 
 import {EnrollmentError,type StaffEnrollmentGateway} from '../staff-enrollment-gateway';
+import {createStaffPasskey,supportsPasskeyRegistration} from '../staff-passkey';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TOKEN=/^[A-Za-z0-9_-]{32,512}$/;
 type Invitation={enrollmentId:string;inviteToken:string;authProof:string};
@@ -17,10 +18,6 @@ export function takeStaffEnrollmentInvitation():Invitation|null {
   return UUID.test(enrollmentId)&&TOKEN.test(inviteToken)&&TOKEN.test(authProof)
     ?{enrollmentId:enrollmentId.toLowerCase(),inviteToken,authProof}:null;
 }
-const supportsRegistration=()=>window.isSecureContext&&typeof PublicKeyCredential!=='undefined'&&
-  typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function'&&
-  typeof PublicKeyCredential.prototype.toJSON==='function';
-
 export function StaffEnrollmentView({invitation,gateway}:{invitation:Invitation|null;gateway:StaffEnrollmentGateway}){
   const material=useRef(invitation);
   const current=useRef<string|null>(null);
@@ -37,7 +34,7 @@ export function StaffEnrollmentView({invitation,gateway}:{invitation:Invitation|
   };
   const accept=async()=>{
     if(busy.current||!material.current)return;
-    if(!supportsRegistration()){
+    if(!supportsPasskeyRegistration()){
       update('invite','Abre la invitación en un navegador compatible con passkeys.');
       return;
     }
@@ -58,14 +55,10 @@ export function StaffEnrollmentView({invitation,gateway}:{invitation:Invitation|
     let submitted=false;
     try{
       const result=await gateway.request('options',{});
-      if(result?.options?.rp?.id!==window.location.hostname||
-        result.options?.authenticatorSelection?.userVerification!=='required'||
-        typeof result.ticket!=='string')throw new EnrollmentError(503);
-      const publicKey=PublicKeyCredential.parseCreationOptionsFromJSON(result.options);
-      const credential=await navigator.credentials.create({publicKey});
-      if(!(credential instanceof PublicKeyCredential))throw new DOMException('cancelled','NotAllowedError');
+      if(typeof result?.ticket!=='string')throw new EnrollmentError(503);
+      const credential=await createStaffPasskey(result.options);
       submitted=true;
-      const registered=await gateway.request('register',{ticket:result.ticket,credential:credential.toJSON(),
+      const registered=await gateway.request('register',{ticket:result.ticket,credential,
         correlationId:crypto.randomUUID()});
       if(registered?.enrollmentId!==current.current||registered?.state!=='registered')throw new EnrollmentError(503);
       current.current=null;
