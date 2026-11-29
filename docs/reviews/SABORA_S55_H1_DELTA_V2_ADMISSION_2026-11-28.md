@@ -61,3 +61,42 @@ El mismo canal S46 admite [sabora-s55-h1-runtime-private.mjs](../../scripts/ops/
 5. Con esas condiciones y credencial DBA efímera nueva, invocar `node scripts/ops/sabora-s55-h1-runtime-private.mjs provision`. Verifica el stage privado, SHA, recibo delta, genesis, clúster/TLS, ledger completo, catálogo y permisos exactos, guarda intención antes de SQL y resultado exclusivo. Solo 15 secretos SQL llegan a esa sesión. Pérdida de respuesta o fallo: STOP, no borrar intento ni reejecutar. No afirma preflight HMAC runtime, no instala archivos, no activa nada. El operador root autorizado incorpora exclusivamente los 27 archivos nuevos a los mounts Sabora con permisos V2 y usa el generador S51 con inventario extendido y evidencia real, no los booleanos del fixture.
 
 Pruebas: el mismo DBA NOSUPERUSER de CI usa ahora el generador real de material descartable, verifica catálogo y negativas; prueba de integración de inventario -> firstTestRuntime -> 32 slots/2 LISTEN/5 destinos -> VAPID coherente, y custodia privada con reescritura/alteración rechazadas. No se ha ejecutado ningún comando operativo ni generado material real. Pendientes: nueva CI exacta, revisión independiente, valores reales proveedor/ROOT y comprobación de logs, instalación/validación de los 54 archivos, preflight de las 32 conexiones, receptor/egress/Environment, autorización de merge y activación. No-go operativo.
+
+
+## S55-27 — Candidato de integración y revisión independiente final (29-11-2026)
+
+**Corte de código:** `0df8272c27b19e83b8ced2d6c0a9f6559e1a7735`. Draft #92, base main `da02d5d97c3eb26d4c1530e0b0c4c4f7a14012d7`, integrable sin conflictos según GitHub. 182 archivos en diff antes de esta anotación; ninguno bajo `supabase/migrations/`. No se ha recalculado independientemente el árbol git desde un checkout local en esta revisión; el constructor ejecutado por CI verifica inventario y ledger genesis exactos. **8/8 controles aplicables PASS** del corte, no heredados del SHA posterior de documentación.
+
+| Control | Evidencia exacta |
+|---|---|
+| Sabora CI: validate (incl. regresión H6) | [141047352286](https://github.com/jdlc86/CartaViva/actions/runs/46167227665/job/141047352286) PASS |
+| Sabora CI: web-publication | [141047352030](https://github.com/jdlc86/CartaViva/actions/runs/46167227665/job/141047352030) PASS |
+| DBA PG17 sin superusuario | [141047350835](https://github.com/jdlc86/CartaViva/actions/runs/46167227572/job/141047350835) PASS |
+| Bootstrap lockfile | [46167227574](https://github.com/jdlc86/CartaViva/actions/runs/46167227574) PASS |
+| Functional UI gate | [141047350736](https://github.com/jdlc86/CartaViva/actions/runs/46167227559/job/141047350736) PASS |
+| Cliente Chromium | [46167227549](https://github.com/jdlc86/CartaViva/actions/runs/46167227549) PASS |
+| Gestión visual smoke | [46167227573](https://github.com/jdlc86/CartaViva/actions/runs/46167227573) PASS |
+| Instalable PWA | [46167227640](https://github.com/jdlc86/CartaViva/actions/runs/46167227640) PASS |
+
+CV005+B2 opt-in [46167227562](https://github.com/jdlc86/CartaViva/actions/runs/46167227562) SKIP y [aceptación visual final](https://github.com/jdlc86/CartaViva/actions/runs/46167227559/job/141047351625) SKIP. El log DBA real contiene `sabora_h1_delta_ledger_sha256:8fa6ebe54014fb168a19ef9712edbe3aa04f48e41347620de474626dce8db4fa`, `sabora_h1_delta_replay_denied_genesis_preserved`, `sabora_h1_nine_runtime_logins_and_six_signers_nonsuperuser_verified` y `sabora_nonsuperuser_pg17_migration_chain_ok:103`. Los marcadores proceden de laboratorio desechable, no de RESTAURANTE. No afirmar que el modo operador alojado, los 32 LOGIN reales o las 54 referencias se hayan validado físicamente.
+
+### Encargo único de revisión independiente previa a merge (Codex)
+
+El objetivo es dictaminar el **candidato de integración para primer ensayo ficticio**, no reimplementar H1 ni otorgar GO operativo. Leer normativa y AGENTS.md, el R2 completo, este informe y el diff completo del Draft frente a main, distinguiendo cambios R2 de los posteriores de admisión SQL y custodia. Usar el checkout Linux exacto, verificar HEAD y árbol de las 103 migraciones, comprobar CI exacta y reutilizar baterías integradoras. Si el HEAD es posterior y solo documental, identificar ambos cortes y verificar el diff; no atribuir pruebas a otro SHA.
+
+- Revisar los 14 SQL, orden/bytes, ledger y atomicidad por versión; ausencia de replay, protección de genesis, validación de recibos y clúster/TLS, guardas de autorización y fallos parciales del ejecutor. No crear otro ledger ni reescribir genesis.
+- Revisar nueve LOGIN, seis firmantes, CV005, RLS, ACL y roles/funciones sellados; cotejar permisos del generador con preflights runtime y comprobar la integración 23+9 y custodia 27+27 sin sobrescritura. Revisar especialmente literales SQL sensibles, rutas privadas, identidad exacta de proveedor y controles antes/después de ejecución; no tomar una variable declarativa como evidencia material. Determinar si se precisa adaptación antes de admitir custodia de secretos, sin desactivar auditoría ni introducir otro servicio.
+- Verificar la composición completa de arranque H1, incluida la secuencia de bootstrap ROOT real, existencia/alta del sujeto Auth confirmado y grant de un solo uso por el canal aprobado; el UUID, clave o correo reales no se inventan ni se requieren en CI. Analizar posibles dependencias circulares de preflight de 32 slots, root bootstrap y generación del manifiesto de admisión. Examinar si las verificaciones del controlador V2 realmente cubren el perfil completo y fallan antes de Docker ante evidencia incorrecta.
+- Revisar el fence de H1-A ante registro/logout inciertos: conservar bloqueo y evidencia; no relajar seguridad ni atribuir recibos por diferencias de inventario. Confirmar caducidad lógica de 60 minutos y purga al recuperar mantenimiento; señalar expresamente la diferencia con borrado físico durante caída total. AP01..09 alojado, Resend, dispositivos físicos y aceptación propietario están diferidos/pendientes; no declarar PASS ni exigir un ensayo aislado de Auth que contradiga §10. Si se requiere decisión normativa, identificar la cláusula y riesgo.
+- Emitir un único informe con hallazgos priorizados y evidencia reproducible (archivo/línea, SHA, prueba), dictamen separado GO/NO-GO para merge de candidato y para activación ficticia/uso real. Si hay defecto demostrable corregible en código, comunicarlo y corregir únicamente en el mismo Draft con pruebas integradoras, nueva CI y actualización de documentación; no rehacer lo ya validado. Si no hay hallazgo bloqueante de integración, indicar las condiciones operativas restantes sin fabricar requisitos. En caso de conflicto de cambios, parar y comunicarlo.
+
+**Prohibido:** merge, marcar ready, deploy, SQL o Auth/Resend reales, acceso a secretos, VPS y Fleetia. No crear otro PR, workflow, controlador, máquina o procedimiento de firma. La revisión independiente es pendiente, no se sustituye por la presente revisión del autor. El dictamen R2 de H1 integral NO-GO se conserva; un GO de integración condicionado solo habilitaría solicitar autorización separada de merge.
+
+### Secuencia operativa posterior (no ejecutada)
+
+1. Dictamen independiente y autorización explícita de merge; comprobar CI de main y artefactos exactos.
+2. Con autorización de lectura/provisión concreta, cotejar instalación existente de Sabora (no enumerar recursos ajenos), vigencia del inventario anterior, credenciales de proveedor y sujeto ROOT. Acreditar custodia/logs y canal DBA; aplicar únicamente el delta y provisión autorizados al SHA integrado, con recibos reales. Mantener 103 genesis intactas.
+3. Reutilizar instalación V2 existente prevista: montaje de secretos y preflight de los 32 slots, redes/puertos/nft exclusivos, egress de cinco destinos, SSH/Environment sabora-live y receptor durable con sonda autenticada. No marcar ready antes de materializar requisitos. Resolver bootstrap conforme al contrato, sin simulaciones ni datos reales.
+4. Con autorización específica de despliegue del SHA y puertas materiales, primer arranque ficticio; postchecks /ready, HTTPS y alerta, pruebas alojadas y aceptación funcional/visual del propietario. Mantener backupPerformed=false, restorePerformed=false, realUsersAllowed=false según excepción aprobada.
+
+No se cambia la normativa mediante esta anotación ni se considera aprobada una excepción de seguridad. No se ha generado material real ni conectado a VPS/Supabase. 
