@@ -35,6 +35,7 @@ import {registerManagementServiceWorker} from './pwa';
 import type {StaffGatewayAuth} from './staff-gateway-auth.js';
 import {createStaffSessionFetch,endStaffSession,readStaffSession,signInWithStaffPasskey,
   StaffAuthenticationError,supportsStaffPasskey,type RootBootstrapGrant,type StaffSession} from './staff-passkey';
+import {RootBootstrapForm} from './views/RootBootstrapForm';
 import './style.css';
 
 const sections: ReadonlyArray<{id: ManagementArea; label: string; detail: string; icon: IconName}> = [
@@ -329,20 +330,8 @@ function renderManagement(
         <section className="management-detail" aria-labelledby="management-session-required">
           <h1 id="management-session-required">Acceso a Sabora Gestión</h1>
           <p role="status">{staffLogin.message}</p>
-          {staffLogin.bootstrap ? <form onSubmit={event => {
-            event.preventDefault();
-            const values = new FormData(event.currentTarget);
-            staffLogin.bootstrap?.({grantId: String(values.get('grantId')).trim(),
-              authorizationCode: String(values.get('authorizationCode')).trim()});
-          }}>
-            <label>Identificador de concesión
-              <input required name="grantId" autoComplete="off" maxLength={36} />
-            </label>
-            <label>Código de autorización
-              <input required name="authorizationCode" type="password" autoComplete="off" maxLength={43} />
-            </label>
-            <button type="submit" className="button button--primary">Activar ROOT con passkey</button>
-          </form> : <button type="button" className="button button--primary" disabled={!staffLogin.action}
+          {staffLogin.bootstrap ? <RootBootstrapForm onActivate={staffLogin.bootstrap}/>
+            : <button type="button" className="button button--primary" disabled={!staffLogin.action}
             onClick={staffLogin.action}>{staffLogin.label}</button>}
         </section>
       </main>,

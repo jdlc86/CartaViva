@@ -310,7 +310,7 @@
         },
         {
           "surface": "management",
-          "path": "apps/management/src/main.tsx",
+          "path": "apps/management/src/views/RootBootstrapForm.tsx",
           "marker": "Activar ROOT con passkey"
         },
         {
