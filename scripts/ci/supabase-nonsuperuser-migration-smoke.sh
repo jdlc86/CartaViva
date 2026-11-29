@@ -370,4 +370,94 @@ assert.equal(sql(login,"SELECT count(*) FROM sabora.staff_members WHERE user_id=
 console.log('sabora_s51_real_nonsuperuser_staff_runtime_preflight_verified');
 JS
 echo 'sabora_s51_nonsuperuser_atomic_ledger_verified'
+# S55 applies the candidate delta only to this disposable copy after the
+# exact genesis ledger and the restricted runtime fixtures were verified.
+# Execute the same pinned offline SQL in one session; every original COMMIT
+# records its own delta row. The original 103-row ledger remains untouched.
+delta_sql="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.sql"
+delta_log="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.log"
+node scripts/ops/sabora-s55-h1-delta.mjs > "$delta_sql"
+docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
+ < "$delta_sql" > "$delta_log"
+node --input-type=module -e '
+ import {readFileSync} from "node:fs";
+ import {verifyAppliedH1DeltaLedger} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+ process.stdout.write("sabora_h1_delta_ledger_sha256:"+verifyAppliedH1DeltaLedger(readFileSync(process.argv[1],"utf8")).appliedLedgerSha256+"\n");
+' "$delta_log"
+grep -Fxq 'sabora_s55_dispatch_delta_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_dispatch_delta_nonsuperuser_verified'
+grep -Fxq 'sabora_s55_table_change_window_delta_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_table_change_window_delta_nonsuperuser_verified'
+grep -Fxq 'sabora_s55_dispatch_board_snapshot_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_dispatch_board_snapshot_nonsuperuser_verified'
+grep -Fxq 'sabora_s55_identity_delta_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_identity_delta_nonsuperuser_verified'
+grep -Fxq 'sabora_s55_floor_push_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_floor_push_nonsuperuser_verified'
+grep -Fxq 'sabora_s55_initial_root_nonsuperuser_verified' "$delta_log"
+echo 'sabora_s55_initial_root_nonsuperuser_verified'
+if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
+ < "$delta_sql" > "$delta_log" 2>&1; then
+ echo 'sabora_h1_delta_replay_not_denied' >&2; exit 1
+fi
+grep -F 'sabora_h1_delta_already_started' "$delta_log" >/dev/null
+rm -f "$delta_sql" "$delta_log"
+[[ "$(docker exec "$container" psql -X -Atq -U "$operator" -d "$database" -c \
+ 'SELECT (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103 AND (SELECT count(*) FROM sabora_migration_meta.applied_h1_delta)=15')" == t ]]
+echo 'sabora_h1_delta_replay_denied_genesis_preserved'
+# Same non-superuser DBA, same genesis and delta, not the superuser fixture.
+# The renderer only sees disposable in-memory credentials; never print SQL.
+SABORA_CI_H1_CONTAINER="$container" SABORA_CI_H1_DB="$database" SABORA_CI_H1_DBA="$operator" node --input-type=module - <<'JS'
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {describeM2RuntimeSqlSlots} from './apps/api/src/m2-runtime-identity-inventory.mjs';
+import {preflightStaffRestrictedIdentity} from './apps/api/src/staff-durable-admin-identity-preflight.mjs';
+import {preflightStaffDirectoryIdentity} from './apps/api/src/staff-directory-identity-preflight.mjs';
+import {H1_RUNTIME_ROLES,prepareH1RuntimeMaterial,h1SqlSecretRefs,buildH1RuntimeProvisionSql} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
+const {SABORA_CI_H1_CONTAINER:c,SABORA_CI_H1_DB:d,SABORA_CI_H1_DBA:dba}=process.env;
+const base={schema:'sabora-runtime-provision-inventory/v1',project:'sabora',genesisFictitiousOnly:true,keyId:'ci_base_key',
+ validUntil:new Date(Date.now()+3600000).toISOString(),slots:describeM2RuntimeSqlSlots({ownership:true,communications:true,waiterCalls:true})
+  .map(({poolPath},i)=>({slot:poolPath,role:'sabora_ci_role_'+i,login:'sabora_ci_old_'+i,passwordRef:'sql_password_'+String(i).padStart(2,'0')}))};
+const material=prepareH1RuntimeMaterial(base,{
+ rootUserId:'12345678-1234-4123-8123-123456789abc',resendFrom:'notifications@sabora-ci.net',
+ resendPort:14444,googlePushPort:14445,applePushPort:14446,vapidSubject:'mailto:notifications@sabora-ci.net',
+ staffPasskeyPublishableKey:'sb_publishable_'+randomBytes(32).toString('base64url')
+},{authAdmin:'sb_secret_'+randomBytes(32).toString('base64url'),rootAuthEmail:'owner@sabora-ci.net',
+ resendApiKey:'re_'+randomBytes(32).toString('base64url')});
+const {inventory}=material;
+assert.equal(inventory.slots.length,32);
+assert.deepEqual(inventory.slots.slice(0,23),base.slots);
+assert.equal(Object.keys(material.secrets).length,27);
+const secrets=Object.fromEntries(h1SqlSecretRefs(inventory).map(ref=>[ref,material.secrets[ref]]));
+const sql=(role,input)=>execFileSync('docker',['exec','-i',c,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',role,'-d',d],
+ {input,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
+const rendered=buildH1RuntimeProvisionSql(inventory,secrets);
+assert.equal(sql(dba,rendered),'sabora_h1_runtime_provision_verified');
+assert.throws(()=>sql(dba,rendered)); // rollback rather than overwrite
+const literal=v=>Array.isArray(v)?'ARRAY['+v.map(literal).join(',')+']':typeof v==='boolean'?String(v):"'"+v.replaceAll("'","''")+"'";
+const pool=role=>({connect:async()=>({async query(q,args=[]){
+ const bound=q.replace(/\$(\d+)/g,(_,n)=>literal(args[Number(n)-1]));
+ return {rows:[JSON.parse(sql(role,'SELECT row_to_json(result) FROM ('+bound+') result;'))]};
+},release(){}})});
+for(const spec of H1_RUNTIME_ROLES){
+ const role=spec.login;
+ const run=()=>spec.slot==='staff.directory.pool'?preflightStaffDirectoryIdentity({pool:pool(role),role}):
+  preflightStaffRestrictedIdentity({pool:pool(role),role,routines:spec.routines,tables:[],requiredTriggers:[]});
+ assert.deepEqual(await run(),{role});
+ if(spec.slot==='staff.directory.pool'||spec.slot==='floorPush.pool'){
+  for(const [grant,revoke] of [
+   ['GRANT '+role+' TO cv005_ci_restricted_probe WITH SET TRUE, INHERIT FALSE','REVOKE '+role+' FROM cv005_ci_restricted_probe'],
+   ['GRANT sabora_catalog_reader TO '+role+' WITH SET TRUE, INHERIT FALSE','REVOKE sabora_catalog_reader FROM '+role]
+  ]){
+   sql('postgres',grant+';');
+   try{await assert.rejects(run());}finally{sql('postgres',revoke+';');}
+   assert.deepEqual(await run(),{role});
+  }
+ }
+}
+assert.equal(sql(dba,"SELECT count(*) FROM sabora.staff_lifecycle_signing_keys WHERE key_id LIKE 'h1_%';"),'4');
+assert.equal(sql(dba,"SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'h1_%';"),'2');
+console.log('sabora_h1_nine_runtime_logins_and_six_signers_nonsuperuser_verified');
+JS
 echo "sabora_nonsuperuser_pg17_migration_chain_ok:$count"

@@ -195,12 +195,25 @@
           "surface": "management",
           "path": "apps/management/src/views/OrdersView.tsx",
           "marker": "Marcar atendida"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/FloorPushSettings.tsx",
+          "marker": "Activar avisos en este dispositivo"
         }
       ],
       "api": [
         {
           "path": "apps/api/src/waiter-call-candidate.mjs",
           "marker": "registerWaiterCallHttp"
+        },
+        {
+          "path": "apps/api/src/published-customer-features.mjs",
+          "marker": "/api/v1/customer/features"
+        },
+        {
+          "path": "apps/api/src/floor-web-push.mjs",
+          "marker": "createFloorPushComposition"
         }
       ],
       "evidence": [
@@ -218,9 +231,221 @@
           "kind": "browser-management",
           "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
           "marker": "manager.getByRole('button',{name:'Marcar atendida'})"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
+          "marker": "managementContext.setOffline(false)"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
+          "marker": "Llamadas pendientes de atender: 1."
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
+          "marker": "fixtureFloorVibrations"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
+          "marker": "ServiceWorker.deliverPushMessage"
         }
       ],
-      "note": "Código candidato con llamadas por mesa y visita actual, roles SQL mínimos, JWT/HMAC, auditoría y outbox; evaluación real PG17/Chromium exigida antes de cierre técnico. No acredita aprobación visual humana, recordatorios fuera de la PWA, ocupación física ni activación de producción."
+      "note": "H1-B/F07. Agenda durable de avisos de sala, entrega inmediata y cada 30 s, cese al atender, Web Push opt-in por dispositivo y vibración local cuando el dispositivo no está suscrito. El ensayo utiliza proveedores simulados. Véase SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md."
+    },
+    {
+      "id": "H1-C-cambio-mesa",
+      "status": "CANDIDATO_TECNICO",
+      "surfaces": ["client", "management"],
+      "ui": [
+        {"surface": "client", "path": "apps/client/src/App.tsx", "marker": "Solicitar cambio de mesa"},
+        {"surface": "management", "path": "apps/management/src/views/ConfigurationView.tsx", "marker": "Guardar plazo"}
+      ],
+      "api": [
+        {"path": "apps/api/src/table-change-http-candidate.mjs", "marker": "registerTableChangeStaffHttp"},
+        {"path": "apps/api/src/m3-management-http.mjs", "marker": "/api/v1/admin/table-change-window"}
+      ],
+      "evidence": [
+        {"kind": "postgres17", "path": "scripts/ci/table-change-root-postgres17.test.mjs", "marker": "the server must enforce the normative 90-second response window"},
+        {"kind": "browser-client", "path": "scripts/ci/table-change-root-postgres17.test.mjs", "marker": "Solicitar cambio de mesa"},
+        {"kind": "browser-management", "path": "scripts/ci/ownership-governance-postgres17.test.mjs", "marker": "Guardar plazo"},
+        {"kind": "postgres17", "path": "scripts/ci/ownership-governance-postgres17.test.mjs", "marker": "expires_at:pendingBeforeWindow.expires_at"}
+      ],
+      "note": "F08/H6/B3. El delta candidato habilita la escritura del plazo al ADMIN titular y conserva vencimientos existentes. Véase SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md."
+    },
+    {
+      "id": "H1-D-despacho-agrupado",
+      "status": "PENDIENTE",
+      "surfaces": ["client", "management"],
+      "ui": [
+        {"surface": "client", "path": "apps/client/src/App.tsx", "marker": "Confirmar pedido"},
+        {"surface": "management", "path": "apps/management/src/views/OrdersView.tsx", "marker": "Confirmar recepción"}
+      ],
+      "api": [
+        {"path": "apps/api/src/operational-activation-manifest.mjs", "marker": "groupedDispatchWithoutStripe"},
+        {"path": "apps/api/src/order-operations-repository.mjs", "marker": "pendingDispatchId"},
+        {"path": "apps/api/src/floor-web-push.mjs", "marker": "createFloorPushComposition"}
+      ],
+      "evidence": [
+        {"kind": "postgres17", "path": "scripts/ci/table-change-root-postgres17.test.mjs", "marker": "two workers may not duplicate dispatch events"},
+        {"kind": "browser-management", "path": "scripts/ci/table-change-root-postgres17.test.mjs", "marker": "Confirmar recepción"},
+        {"kind": "postgres17", "path": "scripts/ci/table-change-root-postgres17.test.mjs", "marker": "deliveredPickup"}
+      ],
+      "blockers": ["Acreditar el nuevo SHA del ensayo que incorpora la entrega Web Push y conservar la aceptación propietaria separada"],
+      "note": "F21 conserva el scheduler H6 y el vencimiento SQL. El tablero de cocina recupera el UUID de despacho en el resync y la agenda añade un aviso por versión lista para recoger o recuperada. Véase SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md."
+    },
+    {
+      "id": "H1-identidad-personal",
+      "status": "PENDIENTE",
+      "surfaces": [
+        "management"
+      ],
+      "ui": [
+        {
+          "surface": "management",
+          "path": "apps/management/src/main.tsx",
+          "marker": "Entrar con passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/RootBootstrapForm.tsx",
+          "marker": "Registrar primera passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/RootBootstrapForm.tsx",
+          "marker": "Activar ROOT con passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/TeamView.tsx",
+          "marker": "Revocar acceso"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/RootSecurityPanel.tsx",
+          "marker": "Restablecer contador con passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/RootSecurityPanel.tsx",
+          "marker": "Verificar correo con passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/StaffRecoveryView.tsx",
+          "marker": "Registrar nueva passkey"
+        },
+        {
+          "surface": "management",
+          "path": "apps/management/src/views/StaffRecoveryAdminPanel.tsx",
+          "marker": "Autorizar recuperación"
+        }
+      ],
+      "api": [
+        {
+          "path": "apps/api/src/staff-identity-lifecycle-composition.mjs",
+          "marker": "enrollment:rootEnrollment,root:true"
+        },
+        {
+          "path": "apps/api/src/staff-root-initial-enrollment.mjs",
+          "marker": "createRootInitialEnrollment"
+        },
+        {
+          "path": "apps/api/src/staff-passkey-session.mjs",
+          "marker": "createStaffPasskeySession"
+        },
+        {
+          "path": "apps/api/src/m2-restaurant-candidate.mjs",
+          "marker": "registerStaffRevocationHttp"
+        },
+        {
+          "path": "apps/api/src/staff-passkey-session.mjs",
+          "marker": "root-security"
+        },
+        {
+          "path": "apps/api/src/m2-restaurant-candidate.mjs",
+          "marker": "createVerifiedRootRecoveryCandidate"
+        },
+        {
+          "path": "apps/api/src/staff-recovery-http-candidate.mjs",
+          "marker": "registerStaffRecoveryHttpCandidate"
+        },
+        {
+          "path": "apps/api/src/staff-recovery-http-candidate.mjs",
+          "marker": "registerStaffRecoveryAdminHttpCandidate"
+        },
+        {
+          "path": "apps/api/src/m2-restaurant-candidate.mjs",
+          "marker": "rootRecovery?.staffRecoveryHttp?.register"
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
+          "marker": "manager.getByRole('button',{name:'Entrar con passkey'})"
+        },
+        {
+          "kind": "postgres17",
+          "path": "scripts/ci/waiter-calls-postgres17.test.mjs",
+          "marker": "CV-014 PG17 + Fastify + Chromium passkey login"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-directory-postgres17.test.mjs",
+          "marker": "PG17 + Chromium passkey connects own profile, administrative directory and durable revocation"
+        },
+        {
+          "kind": "postgres17",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, revocation and ownership closure"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Verificar correo con passkey"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Recuperar acceso a Sabora Gestión"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "authorizeFromPanel"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Alta de personal en Sabora Gestión"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Recuperar acceso ROOT"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Registrar primera passkey"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Activar ROOT con passkey"
+        }
+      ],
+      "blockers": [
+        "Acreditar una reconciliación atribuible cuando no llega el recibo de registro de Auth o de cierre global de sesiones, también tras un reinicio",
+        "Acreditar la eliminación física de sobres aún en cola en el límite de retención ante una caída total que abarque el vencimiento",
+        "Ejecutar AP-01 a AP-09 y Resend en el primer despliegue ficticio autorizado",
+        "Obtener la aceptación del propietario"
+      ],
+      "note": "R3 añade la preparación de Auth vacío, la emisión DBA de la concesión y la primera passkey de ROOT desde Gestión. El ensayo utiliza PostgreSQL 17, la PWA publicada en Chromium y un proveedor Auth simulado. Los requisitos de recuperación de R2 y la aceptación operativa de identidad conservan sus pendientes. Véase SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md."
     }
   ]
 }

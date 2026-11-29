@@ -18,6 +18,7 @@ import {canonicalNft,NETWORK_NAMES} from '../ops/sabora-release-local-inspector.
 import {CONTROLLER_PATHS as P,CONTROLLER_TOOLS,deriveInstallationSubject} from '../ops/sabora-release-installation.mjs';
 import {deriveControllerInstallationManifestV2} from '../ops/sabora-release-installation-v2.mjs';
 import {GENESIS_PROJECT_ID} from '../ops/sabora-release-sql-genesis.mjs';
+import {H1_DELTA_MANIFEST_SHA256,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256} from '../ops/sabora-release-sql-delta.mjs';
 import {sha256} from '../ops/sabora-release-protected-store.mjs';
 import {releaseProcessFailureKind} from '../ops/sabora-release-process.mjs';
 import {inspectDockerSaveArchive} from '../ops/sabora-release-image-archive.mjs';
@@ -182,6 +183,18 @@ try{
  assert.ok(composePlugin,'system Compose plugin required');mkdirSync(P.root+'/docker-config/cli-plugins',{recursive:true,mode:0o700});copyFileSync(composePlugin,CONTROLLER_TOOLS.compose);chmodSync(CONTROLLER_TOOLS.compose,0o700);
  buildControllerArtifact(output+'/controller-artifact',sourceSha);
  const readable=dir=>{chmodSync(dir,0o755);for(const name of readdirSync(dir)){const file=dir+'/'+name;if(lstatSync(file).isDirectory())readable(file);else chmodSync(file,0o644);}};readable(output+'/controller-artifact');
+ // Export the unmodified production launchers. The lab root binary below
+ // targets a different entry point and must never leave the fixture.
+ const launchers=join(output,'controller-launchers');
+ mkdirSync(launchers,{mode:0o755});
+ const launcherHashes=[];
+ for(const [name,source] of [['root-entry','sabora-release-root.c'],['ssh-entry','sabora-release-shell.c']]){
+  const binary=join(launchers,name);
+  run('cc',['-O2','-Wall','-Wextra','-Werror','-o',binary,join(output,'controller-artifact','deploy',source)]);
+  chmodSync(binary,0o755);
+  launcherHashes.push(hashFile(binary)+'  '+name);
+ }
+ put(join(launchers,'SHA256SUMS'),launcherHashes.join('\n')+'\n',0o644);
  run(process.execPath,['--test',repo+'/tests/sabora-release-root-storage.test.mjs']);ok('root-storage-tar-replay-crash-tests');
  run('cc',['-O2','-Wall','-Wextra','-Werror','-o',P.root+'/bin/ssh-entry',repo+'/deploy/sabora-release-shell.c']);chmodSync(P.root+'/bin/ssh-entry',0o755);
  // Same C boundary, with a test-only fixed entry OUTSIDE shipped artifact.
@@ -203,7 +216,8 @@ try{
  // Synthetic values never enter the operational environment or artifact.
  const fixtureSecret='/etc/sabora/runtime/secrets/lab-access-probe';
  put('/etc/sabora/runtime/activation.json',JSON.stringify({explicitLabFixture:true,
-  activationScope:{"mode":"deferred-first-test-activation","testDataOnly":true,"realUsersAllowed":false,"backupPerformed":false,"restorePerformed":false},activationEvidence:{backupRestoreVerified:false,rollbackVerified:false}})+'\n',0o640);
+  activationScope:{"mode":"deferred-first-test-activation","testDataOnly":true,"realUsersAllowed":false,"backupPerformed":false,"restorePerformed":false},
+  activationEvidence:{backupRestoreVerified:false,rollbackVerified:false,twoPwasValidated:false,operationalBootstrapVerified:false}})+'\n',0o640);
  put('/etc/sabora/runtime/egress-policy.json','{"explicitLabFixture":true}\n',0o444);
  put(fixtureSecret,'disposable mount access proof\n',0o640);
  chmodSync('/etc/sabora/runtime',0o700);
@@ -442,7 +456,8 @@ try{
  for(const [attempt,bad] of [
   [17,{...validActivation,activationScope:{...validActivation.activationScope,realUsersAllowed:true}}],
   [18,{...validActivation,activationEvidence:{...validActivation.activationEvidence,backupRestoreVerified:true}}],
-  [19,{explicitLabFixture:true}]
+  [19,{...validActivation,activationEvidence:{...validActivation.activationEvidence,operationalBootstrapVerified:true}}],
+  [20,{explicitLabFixture:true}]
  ]){
   put(activationPath,JSON.stringify(bad)+'\n',0o640);
   put(P.config,JSON.stringify({...v2Config,mountHashes:{...v2Config.mountHashes,
@@ -481,8 +496,47 @@ for(const [attempt,patch] of [
  put(P.installation,JSON.stringify(deriveControllerInstallationManifestV2({environment:LAB_ENVIRONMENT}))+'\n');
  await deniedV2('v2-binding-rejects-drift-'+attempt,c,'deploy',attempt,/v2_sql_binding_scope/);
 }
-put(P.config,JSON.stringify(reboundConfig)+'\n');
-put(P.installation,JSON.stringify(deriveControllerInstallationManifestV2({environment:LAB_ENVIRONMENT}))+'\n');
+// Exercise the H1 delta admission on the same real controller transport.
+// Both SQL receipts are explicit fixtures, not operational DBA evidence.
+const activationWithH1={...validActivation,features:{ownership:true,communications:true,waiterCalls:true,
+ staffDirectory:true,staffIdentity:true,floorPush:true,tableChangeWindow:true,groupedDispatchWithoutStripe:true}};
+put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
+const deltaRuntimeConfig={...reboundConfig,mountHashes:{...reboundConfig.mountHashes,manifest:hashFile(activationPath)}};
+const deltaPath=join(P.evidence,'sql-h1-delta-'+c.sha+'.json');
+const deltaFixture={schema:'sabora-h1-delta-result/v1',repository:SABORA_RELEASE_SCOPE.repository,
+ projectId:GENESIS_PROJECT_ID,releaseSha:c.sha,database:'postgres',postgresMajor:17,
+ sourceSystemIdSha256:v2Expected.databaseIdentitySha256,databaseTlsIdentitySha256:v2Expected.databaseTlsIdentitySha256,
+ genesisResultSha256:binding.sqlResultSha256,genesisLedgerSha256:v2Expected.appliedLedgerSha256,
+ manifestSha256:H1_DELTA_MANIFEST_SHA256,appliedLedgerSha256:H1_DELTA_LEDGER_SHA256,ledger:H1_DELTA_LEDGER,
+ completedAt:new Date().toISOString(),status:'catalog-ledger-verified'};
+const deltaConfig=value=>({...deltaRuntimeConfig,sqlDelta:{manifestSha256:H1_DELTA_MANIFEST_SHA256,
+ resultSha256:sha256(resultBytes(value))}});
+const installConfig=value=>{
+ put(P.config,JSON.stringify(value)+'\n');
+ put(P.installation,JSON.stringify(deriveControllerInstallationManifestV2({environment:LAB_ENVIRONMENT}))+'\n');
+};
+installConfig(deltaRuntimeConfig);
+await deniedV2('v2-h1-selected-without-delta',c,'deploy',21,/v2_h1_delta_required/);
+installConfig(deltaConfig(deltaFixture));
+await deniedV2('v2-h1-delta-receipt-missing',c,'deploy',22,/v2_h1_delta_result_missing/);
+for(const [attempt,patch] of [
+ [23,{releaseSha:b.sha}],[24,{ledger:H1_DELTA_LEDGER.slice(0,-1)}],
+ [25,{genesisResultSha256:labHash('wrong-genesis')}],[26,{status:'unknown-stop-reconcile'}]
+]){
+ const value={...deltaFixture,...patch};
+ put(deltaPath,resultBytes(value));installConfig(deltaConfig(value));
+ await deniedV2('v2-h1-delta-invalid-'+attempt,c,'deploy',attempt,/v2_h1_delta_result_scope/);
+}
+put(deltaPath,resultBytes({...deltaFixture,completedAt:observedAt}));
+installConfig(deltaConfig(deltaFixture));
+await deniedV2('v2-h1-delta-tampered',c,'deploy',27,/v2_h1_delta_result_digest/);
+put(deltaPath,resultBytes(deltaFixture));
+put(activationPath,JSON.stringify({...activationWithH1,features:{...activationWithH1.features,floorPush:false}})+'\n',0o640);
+const configuredH1=deltaConfig(deltaFixture);
+installConfig({...configuredH1,mountHashes:{...configuredH1.mountHashes,manifest:hashFile(activationPath)}});
+await deniedV2('v2-h1-delta-with-incomplete-profile',c,'deploy',28,/v2_h1_runtime_profile_incomplete/);
+put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
+installConfig(configuredH1);
 assert.equal(existsSync(genesisMarker),false);
 
 const v2Deploy=v2Authorize(c,'deploy',1),v2DeployCommand=v2Command(v2Deploy,c,'deploy');
@@ -501,6 +555,10 @@ try{
  assert.equal(result.details.genesis.sqlSourceSha,a.sha);
  assert.equal(hashFile(join(P.evidence,'sql-genesis-'+a.sha+'.json')),binding.sqlResultSha256);
  assert.equal(result.details.genesis.realUsersAllowed,false);
+ assert.equal(result.details.genesis.delta.count,15);
+ assert.equal(result.details.genesis.delta.appliedLedgerSha256,H1_DELTA_LEDGER_SHA256);
+ assert.equal(result.details.genesis.delta.resultSha256,hashFile(deltaPath));
+ assert.equal(parse(genesisMarker).sqlDeltaResultSha256,hashFile(deltaPath));
  assert.equal(parse(genesisMarker).authorizationId,v2Deploy.authorizationId);
  assert.notEqual(snapshot(),v2Before);sentinel();
  ok('v2-real-ssh-sql-bound-fictitious-genesis-and-sentinel');
@@ -535,6 +593,7 @@ for(const path of [P.ledger,P.bundles]){
 }
 for(const name of ['genesis-exception-consumed.json','retained-'+c.sha+'.json'])
  renameSync(join(P.state,name),join(work,'v2-snapshot-'+name));
+put(activationPath,originalActivation,0o640);
 put(P.state+'/allocation.json',oldV1.reservation);
 put(P.config,oldV1.config);
 put(P.installation,oldV1.installation);
