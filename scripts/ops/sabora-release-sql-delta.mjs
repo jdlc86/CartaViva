@@ -25,9 +25,10 @@ export const H1_DELTA_LEDGER_SHA256=sha256(stableStringify(H1_DELTA_LEDGER));
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 const releaseSha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
 const when=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString()===v;
+const deltaFeatures=['staffIdentity','floorPush','tableChangeWindow','groupedDispatchWithoutStripe'];
+const firstTestH1Features=['ownership','communications','waiterCalls','staffDirectory',...deltaFeatures];
 export function requiresH1Delta(manifest){
- return ['staffIdentity','floorPush','tableChangeWindow','groupedDispatchWithoutStripe']
-  .some(key=>manifest?.features?.[key]===true);
+ return deltaFeatures.some(key=>manifest?.features?.[key]===true);
 }
 export function assertH1DeltaBinding(binding){
  if(!exactKeys(binding,['manifestSha256','resultSha256'])||
@@ -36,7 +37,10 @@ export function assertH1DeltaBinding(binding){
 }
 export function assertH1DeltaSelection(manifest,binding){
  if(requiresH1Delta(manifest)&&binding===undefined)stop('v2_h1_delta_required');
- if(binding!==undefined)assertH1DeltaBinding(binding);
+ if(binding===undefined)return;
+ assertH1DeltaBinding(binding);
+ if(!firstTestH1Features.every(key=>manifest?.features?.[key]===true)||
+  ![undefined,false].includes(manifest.features.staffRevocation))stop('v2_h1_runtime_profile_incomplete');
 }
 // Root-owned evidence, from the already authorized DBA channel. Like the
 // genesis verifier, this does not claim a direct connection to the database.

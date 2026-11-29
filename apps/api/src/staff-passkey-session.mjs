@@ -175,8 +175,8 @@ export function createStaffPasskeySession({origin, issuer, provider, getTrustedK
     };
     app.post(PATH + '/verify', {preHandler: originOnly, bodyLimit: 16_384},
       (request,reply)=>completePasskey(request,reply,false));
-    // No runtime composition enables this candidate route. Only a dedicated
-    // operator-authorized bootstrap installation may supply the callback.
+    // The opt-in identity lifecycle supplies the callback. Only the
+    // authorized DBA channel can seed a one-use grant.
     if(rootBootstrap)app.post(PATH+'/bootstrap/root',{preHandler:originOnly,bodyLimit:16_384},
       (request,reply)=>completePasskey(request,reply,true));
 

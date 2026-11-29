@@ -28,7 +28,8 @@ export async function createVerifiedStaffIdentityLifecycleCandidate({origin,issu
  const keys=[firstAdmin?.secret,admin?.secret,enrollment.secret,enrollment.cookieSecret,emailHashSecret];
  if(keys.some((key,index)=>!(key instanceof Uint8Array)||key.length!==32||
   keys.slice(0,index).some(previous=>timingSafeEqual(previous,key))))throw denied();
- const rootBoot=createStaffRootBootstrapCandidate({pool:bootstrap?.pool,databaseRole:bootstrap?.expectedLogin});
+ const rootBoot=createStaffRootBootstrapCandidate({pool:bootstrap?.pool,databaseRole:bootstrap?.expectedLogin,
+  expectedUserId:bootstrap?.expectedUserId});
  const verifyBootstrap=()=>preflightStaffRestrictedIdentity({pool:bootstrap.pool,role:bootstrap.expectedLogin,
   routines:[ROOT_ROUTINE],tables:['root_bootstrap_grants','root_bootstrap_receipt','staff_members','admin_write_ownership'],
   requiredTriggers:[['root_bootstrap_receipt','root_bootstrap_receipt_immutable',false],

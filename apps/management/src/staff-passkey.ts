@@ -46,16 +46,18 @@ export async function readStaffSession() {
   return readSession(await authRequest('session'));
 }
 
-export async function signInWithStaffPasskey() {
+export type RootBootstrapGrant = {grantId: string; authorizationCode: string};
+
+export async function signInWithStaffPasskey(grant?: RootBootstrapGrant) {
   const response = await authRequest('options', {method: 'POST'});
   const {options} = await response.json();
   if (options?.rpId !== window.location.hostname) throw new StaffAuthenticationError(503);
   const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
   const assertion = await navigator.credentials.get({publicKey: {...publicKey, userVerification: 'required'}});
   if (!(assertion instanceof PublicKeyCredential)) throw new StaffAuthenticationError(401);
-  return readSession(await authRequest('verify', {method: 'POST',
+  return readSession(await authRequest(grant ? 'bootstrap/root' : 'verify', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({credential: assertion.toJSON()})
+    body: JSON.stringify({credential: assertion.toJSON(), ...grant})
   }));
 }
 

@@ -310,6 +310,11 @@
         },
         {
           "surface": "management",
+          "path": "apps/management/src/main.tsx",
+          "marker": "Activar ROOT con passkey"
+        },
+        {
+          "surface": "management",
           "path": "apps/management/src/views/TeamView.tsx",
           "marker": "Revocar acceso"
         },
@@ -409,6 +414,11 @@
           "kind": "browser-management",
           "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
           "marker": "Recuperar acceso ROOT"
+        },
+        {
+          "kind": "browser-management",
+          "path": "scripts/ci/staff-root-bootstrap-postgres17.test.mjs",
+          "marker": "Activar ROOT con passkey"
         }
       ],
       "blockers": [

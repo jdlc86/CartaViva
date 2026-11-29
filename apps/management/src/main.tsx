@@ -34,7 +34,7 @@ import {createStaffRecoveryAdminGateway,type StaffRecoveryAdminGateway} from './
 import {registerManagementServiceWorker} from './pwa';
 import type {StaffGatewayAuth} from './staff-gateway-auth.js';
 import {createStaffSessionFetch,endStaffSession,readStaffSession,signInWithStaffPasskey,
-  StaffAuthenticationError,supportsStaffPasskey,type StaffSession} from './staff-passkey';
+  StaffAuthenticationError,supportsStaffPasskey,type RootBootstrapGrant,type StaffSession} from './staff-passkey';
 import './style.css';
 
 const sections: ReadonlyArray<{id: ManagementArea; label: string; detail: string; icon: IconName}> = [
@@ -294,6 +294,7 @@ let staffLogin = {
   message: 'Comprobando la sesión de personal.',
   action: undefined as (() => void) | undefined,
   label: 'Entrar con passkey',
+  bootstrap: undefined as ((grant: RootBootstrapGrant) => void) | undefined,
 };
 
 function renderManagement(
@@ -328,8 +329,21 @@ function renderManagement(
         <section className="management-detail" aria-labelledby="management-session-required">
           <h1 id="management-session-required">Acceso a Sabora Gestión</h1>
           <p role="status">{staffLogin.message}</p>
-          <button type="button" className="button button--primary" disabled={!staffLogin.action}
-            onClick={staffLogin.action}>{staffLogin.label}</button>
+          {staffLogin.bootstrap ? <form onSubmit={event => {
+            event.preventDefault();
+            const values = new FormData(event.currentTarget);
+            staffLogin.bootstrap?.({grantId: String(values.get('grantId')).trim(),
+              authorizationCode: String(values.get('authorizationCode')).trim()});
+          }}>
+            <label>Identificador de concesión
+              <input required name="grantId" autoComplete="off" maxLength={36} />
+            </label>
+            <label>Código de autorización
+              <input required name="authorizationCode" type="password" autoComplete="off" maxLength={43} />
+            </label>
+            <button type="submit" className="button button--primary">Activar ROOT con passkey</button>
+          </form> : <button type="button" className="button button--primary" disabled={!staffLogin.action}
+            onClick={staffLogin.action}>{staffLogin.label}</button>}
         </section>
       </main>,
     ));
@@ -459,11 +473,12 @@ export function mountAuthenticatedManagementApp({
 }
 
 function startStaffLogin(element: HTMLElement, rootEmailProof: string|null) {
+  let rootBootstrapRequested = window.location.hash === '#alta-root';
   let dispose: (() => void) | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let check: (() => void) | undefined;
   const screen = (message: string, action?: () => void, label = 'Entrar con passkey') => {
-    staffLogin = {message, action, label};
+    staffLogin = {message, action, label, bootstrap:undefined};
     renderManagement(element);
   };
   const offerPasskey = (message = 'Usa la passkey de tu cuenta de personal.') => {
@@ -471,16 +486,21 @@ function startStaffLogin(element: HTMLElement, rootEmailProof: string|null) {
       screen('Abre Sabora Gestión en un navegador compatible con passkeys.');
       return;
     }
-    screen(message, () => {
+    const authenticate = (grant?: RootBootstrapGrant) => {
       screen('Completa la verificación en tu dispositivo.');
-      void signInWithStaffPasskey().then(connect).catch(error => {
+      void signInWithStaffPasskey(grant).then(connect).catch(error => {
         const denied = error instanceof StaffAuthenticationError && [401, 403].includes(error.status);
-        offerPasskey(denied ? 'Esta passkey no tiene acceso activo a Sabora Gestión.'
+        offerPasskey(denied ? (grant ? 'La concesión o la passkey no permiten activar ROOT.'
+          : 'Esta passkey no tiene acceso activo a Sabora Gestión.')
           : error instanceof DOMException && error.name === 'NotAllowedError'
             ? 'La verificación se canceló o no se encontró la passkey.'
             : 'No se pudo verificar la passkey. Inténtalo de nuevo.');
       });
-    });
+    };
+    if(rootBootstrapRequested) {
+      staffLogin = {message, action:undefined, label:'Entrar con passkey', bootstrap:authenticate};
+      renderManagement(element);
+    } else screen(message, () => authenticate());
   };
   const disconnect = () => {
     clearTimeout(expiry);
@@ -490,6 +510,10 @@ function startStaffLogin(element: HTMLElement, rootEmailProof: string|null) {
     dispose = undefined;
   };
   const connect = (session: StaffSession) => {
+    if(rootBootstrapRequested) {
+      rootBootstrapRequested=false;
+      window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);
+    }
     const floorPush=session.features.floorPush===true&&session.role==='waiter';
     const expire = () => {
       if (dispose !== current) return;
@@ -538,7 +562,7 @@ function startStaffLogin(element: HTMLElement, rootEmailProof: string|null) {
     screen('Comprobando la sesión de personal.');
     void readStaffSession().then(connect).catch(error => {
       if (error instanceof StaffAuthenticationError && [401, 403].includes(error.status)) {
-        offerPasskey();
+        offerPasskey(rootBootstrapRequested ? 'Usa la concesión autorizada y la passkey de la cuenta ROOT.' : undefined);
         return;
       }
       screen('El acceso de personal no está disponible en este momento.', restore, 'Volver a comprobar');

@@ -498,8 +498,9 @@ for(const [attempt,patch] of [
 }
 // Exercise the H1 delta admission on the same real controller transport.
 // Both SQL receipts are explicit fixtures, not operational DBA evidence.
-put(activationPath,JSON.stringify({...validActivation,features:{staffIdentity:true,floorPush:true,
- tableChangeWindow:true,groupedDispatchWithoutStripe:true}})+'\n',0o640);
+const activationWithH1={...validActivation,features:{ownership:true,communications:true,waiterCalls:true,
+ staffDirectory:true,staffIdentity:true,floorPush:true,tableChangeWindow:true,groupedDispatchWithoutStripe:true}};
+put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
 const deltaRuntimeConfig={...reboundConfig,mountHashes:{...reboundConfig.mountHashes,manifest:hashFile(activationPath)}};
 const deltaPath=join(P.evidence,'sql-h1-delta-'+c.sha+'.json');
 const deltaFixture={schema:'sabora-h1-delta-result/v1',repository:SABORA_RELEASE_SCOPE.repository,
@@ -529,7 +530,13 @@ for(const [attempt,patch] of [
 put(deltaPath,resultBytes({...deltaFixture,completedAt:observedAt}));
 installConfig(deltaConfig(deltaFixture));
 await deniedV2('v2-h1-delta-tampered',c,'deploy',27,/v2_h1_delta_result_digest/);
-put(deltaPath,resultBytes(deltaFixture));installConfig(deltaConfig(deltaFixture));
+put(deltaPath,resultBytes(deltaFixture));
+put(activationPath,JSON.stringify({...activationWithH1,features:{...activationWithH1.features,floorPush:false}})+'\n',0o640);
+const configuredH1=deltaConfig(deltaFixture);
+installConfig({...configuredH1,mountHashes:{...configuredH1.mountHashes,manifest:hashFile(activationPath)}});
+await deniedV2('v2-h1-delta-with-incomplete-profile',c,'deploy',28,/v2_h1_runtime_profile_incomplete/);
+put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
+installConfig(configuredH1);
 assert.equal(existsSync(genesisMarker),false);
 
 const v2Deploy=v2Authorize(c,'deploy',1),v2DeployCommand=v2Command(v2Deploy,c,'deploy');

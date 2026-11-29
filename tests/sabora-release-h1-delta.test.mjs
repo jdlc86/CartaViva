@@ -24,6 +24,13 @@ test('V2 refuses enabled H1 capabilities without a pinned delta and rejects part
  for(const feature of ['staffIdentity','floorPush','tableChangeWindow','groupedDispatchWithoutStripe'])
   assert.throws(()=>assertH1DeltaSelection({features:{[feature]:true}},undefined),/v2_h1_delta_required/);
  assert.doesNotThrow(()=>assertH1DeltaSelection({features:{}},undefined));
+ const binding={manifestSha256:H1_DELTA_MANIFEST_SHA256,resultSha256:'f'.repeat(64)};
+ const features={ownership:true,communications:true,waiterCalls:true,staffDirectory:true,
+  staffIdentity:true,floorPush:true,tableChangeWindow:true,groupedDispatchWithoutStripe:true};
+ assert.doesNotThrow(()=>assertH1DeltaSelection({features},binding));
+ for(const key of Object.keys(features))
+  assert.throws(()=>assertH1DeltaSelection({features:{...features,[key]:false}},binding),/v2_h1_runtime_profile_incomplete/);
+ assert.throws(()=>assertH1DeltaSelection({features:{...features,staffRevocation:true}},binding),/v2_h1_runtime_profile_incomplete/);
  assert.equal(verify(result).count,14);
  for(const patch of [{ledger:H1_DELTA_LEDGER.slice(0,-1)},{releaseSha:'f'.repeat(40)},
   {genesisResultSha256:'f'.repeat(64)},{status:'unknown-stop-reconcile'},{completedAt:'2026-11-23T00:00:00.000Z'}])

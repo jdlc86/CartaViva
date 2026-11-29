@@ -7,11 +7,13 @@ export const ROOT_BOOTSTRAP_SQL='SELECT sabora.consume_root_bootstrap_candidate(
 
 // Candidate-only. The caller must be the fresh, verified passkey ceremony
 // handler, not a JSON actor identity or a general authenticated session.
-export function createStaffRootBootstrapCandidate({pool,databaseRole,now=Date.now}={}){
- if(!pool||typeof pool.query!=='function'||!LOGIN.test(databaseRole??'')||typeof now!=='function')
+export function createStaffRootBootstrapCandidate({pool,databaseRole,expectedUserId,now=Date.now}={}){
+ if(!pool||typeof pool.query!=='function'||!LOGIN.test(databaseRole??'')||
+    !UUID.test(expectedUserId??'')||typeof now!=='function')
   throw Error('invalid_root_bootstrap_config');
+ const expected=expectedUserId.toLowerCase();
  return async function bootstrap({identity,grantId,authorizationCode,credentialId}={}){
-  if(!UUID.test(identity?.userId??'')||!UUID.test(identity?.sessionId??'')||
+  if(!UUID.test(identity?.userId??'')||identity.userId.toLowerCase()!==expected||!UUID.test(identity?.sessionId??'')||
      !Number.isSafeInteger(identity.expiresAt)||!UUID.test(grantId??'')||
      typeof authorizationCode!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(authorizationCode)||
      Buffer.from(authorizationCode,'base64url').toString('base64url')!==authorizationCode)

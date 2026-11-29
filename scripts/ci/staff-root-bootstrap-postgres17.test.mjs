@@ -45,7 +45,7 @@ const {Pool}=createRequire(import.meta.url)(modulePath);
 const Fastify=createRequire(new URL('../../apps/api/package.json',import.meta.url))('fastify');
 const admin=new Pool({connectionString:url.href});
 const login='sabora_ci_root_bootstrap',reader='sabora_ci_root_bootstrap_reader',password='sabora_ci_bootstrap_ephemeral';
-const rootId=randomUUID(),otherId=randomUUID(),grantId=randomUUID(),expiredId=randomUUID();
+const rootId=randomUUID(),otherId=randomUUID(),grantId=randomUUID(),expiredId=randomUUID(),otherGrantId=randomUUID();
 const code=randomBytes(32).toString('base64url');
 const verifier=createHash('sha256').update(code,'utf8').digest();
 const normalLogin='sabora_ci_first_admin_normal',ownershipLogin='sabora_ci_first_admin_ownership';
@@ -84,8 +84,9 @@ test.before(async()=>{
  CREATE POLICY ci_root_bootstrap_reader ON sabora.staff_members FOR SELECT TO ${reader} USING(true)`);
  await admin.query(`INSERT INTO sabora.root_bootstrap_grants(id,expected_user_id,verifier,issued_at,expires_at)
  VALUES($1,$2,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '10 minutes'),
- ($4,$2,$3,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute')`,
- [grantId,rootId,verifier,expiredId]);
+ ($4,$2,$3,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute'),
+ ($5,$6,$3,clock_timestamp()-interval '1 second',clock_timestamp()+interval '10 minutes')`,
+ [grantId,rootId,verifier,expiredId,otherGrantId,otherId]);
  pool=new Pool({connectionString:connection(login),max:4});
  staffPool=new Pool({connectionString:connection(reader)});
  for(const role of [FIRST_ADMIN_BOOTSTRAP_LOGIN,normalLogin,ownershipLogin,STAFF_ENROLLMENT_LOGIN,dispatchLogin]){
@@ -214,7 +215,7 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
    registrationOptions:token=>enrollmentProvider.registrationOptions(token),
    verifyRegistration:(...args)=>enrollmentProvider.verifyRegistration(...args)}};
  const staffIdentity=await createVerifiedStaffIdentityLifecycleCandidate({origin,issuer,getTrustedKeys:async()=>[jwk],
-  bootstrap:{pool,expectedLogin:login},
+  bootstrap:{pool,expectedLogin:login,expectedUserId:rootId},
   firstAdmin:{pool:firstPool,expectedLogin:FIRST_ADMIN_BOOTSTRAP_LOGIN,keyId:firstKey,secret:firstSecret},
   admin:{pool:normalPool,expectedLogin:normalLogin,keyId:normalKey,secret:normalSecret},
   enrollment:enrollmentConfig,invitationDispatch,keyring,emailHashSecret,issueRootMutationProof:rootKernel.issueMutationProof});
@@ -260,20 +261,44 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   // implement actual WebAuthn cryptographic verification or hosted Auth.
   assert.equal((await attempt(rootId,grantId,code,'/verify')).statusCode,403);
   assert.equal((await attempt(otherId,grantId,code)).statusCode,401);
+  assert.equal((await attempt(otherId,otherGrantId,code)).statusCode,401);
+  assert.deepEqual((await admin.query('SELECT verifier IS NOT NULL AS unconsumed FROM sabora.root_bootstrap_grants WHERE id=$1',
+   [otherGrantId])).rows,[{unconsumed:true}]);
   assert.equal((await attempt(rootId,expiredId,code)).statusCode,401);
   assert.equal((await attempt(rootId,grantId,randomBytes(32).toString('base64url'))).statusCode,401);
   await assert.rejects(pool.query('SELECT verifier FROM sabora.root_bootstrap_grants'),e=>e.code==='42501');
   await assert.rejects(pool.query("INSERT INTO sabora.staff_members(user_id,role,state) VALUES($1,'root','active')",[rootId]),e=>e.code==='42501');
   await assert.rejects(pool.query(ROOT_BOOTSTRAP_SQL,[grantId,rootId,randomUUID(),login,Date.now(),Date.now()+10000,hashRootCredentialId(genesisCredential),'0'.repeat(64)]),e=>e.code==='42501');
-  const attempts=await Promise.all([attempt(rootId,grantId,code),attempt(rootId,grantId,code)]);
-  assert.deepEqual(attempts.map(r=>r.statusCode).sort((a,b)=>a-b),[200,401],attempts.map(r=>r.body).join(' | '));
-  const success=attempts.find(r=>r.statusCode===200);
-  assert.equal(success.json().role,'root');
+  preview=await startPublishedManagementPwa({apiOrigin,port:4189,tls:true});
+  const {chromium}=await import(pathToFileURL(process.env.SABORA_CI_PLAYWRIGHT_MODULE).href);
+  browser=await chromium.launch({headless:true});
+  const candidates=[];
+  for(let index=0;index<2;index++){
+   const context=await browser.newContext({serviceWorkers:'block',ignoreHTTPSErrors:true}),page=await context.newPage();
+   const cdp=await context.newCDPSession(page);
+   await cdp.send('WebAuthn.enable');
+   const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+   await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:{credentialId:Buffer.from(genesisCredential,'base64url').toString('base64'),privateKey:rootKeys.privateKey.export({format:'der',type:'pkcs8'}).toString('base64'),rpId:new URL(origin).hostname,isResidentCredential:true,signCount:0,userHandle:Buffer.from(rootId).toString('base64')}});
+   await page.goto(origin+'/#alta-root');
+   await page.getByLabel('Identificador de concesión').fill(grantId);
+   await page.getByLabel('Código de autorización').fill(code);
+   candidates.push({context,page});
+  }
+  const attempts=await Promise.all(candidates.map(async ({context,page})=>{
+   const pending=page.waitForResponse(r=>r.url().endsWith(auth+'/bootstrap/root')&&r.request().method()==='POST');
+   await page.getByRole('button',{name:'Activar ROOT con passkey'}).click();
+   return {context,page,response:await pending};
+  }));
+  assert.deepEqual(attempts.map(({response})=>response.status()).sort((a,b)=>a-b),[200,401]);
+  const [{context:rootContext,page:rootPage,response:accepted}]=attempts.filter(({response})=>response.ok());
+  const session=await accepted.json();
+  assert.equal(session.role,'root');
+  await attempts.find(({response})=>!response.ok()).context.close();
   assert.equal((await attempt(rootId,grantId,code)).statusCode,401);
   assert.deepEqual((await admin.query('SELECT user_id,role,state FROM sabora.staff_members')).rows,
    [{user_id:rootId,role:'root',state:'active'}]);
   const receipt=(await admin.query('SELECT grant_id,root_user_id,session_id FROM sabora.root_bootstrap_receipt')).rows;
-  assert.deepEqual(receipt,[{grant_id:grantId,root_user_id:rootId,session_id:success.json().sessionId}]);
+  assert.deepEqual(receipt,[{grant_id:grantId,root_user_id:rootId,session_id:session.sessionId}]);
   assert.equal((await admin.query('SELECT credential_hash FROM sabora.root_bootstrap_receipt')).rows[0].credential_hash,hashRootCredentialId(genesisCredential));
   assert.equal((await admin.query('SELECT verifier IS NULL AS erased FROM sabora.root_bootstrap_grants WHERE id=$1',[grantId])).rows[0].erased,true);
   assert.equal((await admin.query('SELECT owner_user_id FROM sabora.admin_write_ownership WHERE singleton')).rows[0].owner_user_id,null);
@@ -281,9 +306,10 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   await assert.rejects(admin.query("UPDATE sabora.staff_members SET role='admin' WHERE user_id=$1",[rootId]),e=>e.code==='42501');
   assert.equal((await attempt(rootId,grantId,code,'/verify')).statusCode,200);
   assert.equal((await attempt(rootId,grantId,code,'/verify',Buffer.from('unapproved').toString('base64url'))).statusCode,401);
-  const rootCookie=success.headers['set-cookie'].find(value=>value.startsWith('__Host-sabora-staff=')).split(';')[0];
-  const rootProof=success.headers['set-cookie'].find(value=>value.startsWith('__Host-sabora-root-proof=')).split(';')[0];
-  const rootHeaders={host:new URL(origin).host,origin,cookie:rootCookie+'; '+rootProof,'x-sabora-staff-session':success.json().sessionId};
+  const rootCookies=await rootContext.cookies(origin);
+  const cookieValue=name=>{const value=rootCookies.find(item=>item.name===name);assert.ok(value?.httpOnly);return name+'='+value.value;};
+  const rootCookie=cookieValue('__Host-sabora-staff'),rootProof=cookieValue('__Host-sabora-root-proof');
+  const rootHeaders={host:new URL(origin).host,origin,cookie:rootCookie+'; '+rootProof,'x-sabora-staff-session':session.sessionId};
   const rootPost=(payload)=>app.inject({method:'POST',url:'/api/v1/staff/bootstrap/first-admin',headers:rootHeaders,payload});
   const state=async(headers=rootHeaders)=>app.inject({method:'GET',url:'/api/v1/staff/bootstrap/first-admin',headers});
   assert.deepEqual((await state()).json(),{phase:'empty',member:null});
@@ -291,18 +317,8 @@ test('PG17 + Fastify + Chromium: ROOT and first ADMIN bootstrap, concurrency, re
   const another=await attempt(rootId,grantId,code,'/verify');
   const otherCookie=another.headers['set-cookie'].find(value=>value.startsWith('__Host-sabora-staff=')).split(';')[0];
   assert.equal((await state({...rootHeaders,cookie:otherCookie+'; '+rootProof,'x-sabora-staff-session':another.json().sessionId})).statusCode,401);
-  preview=await startPublishedManagementPwa({apiOrigin,port:4189,tls:true});
-  const {chromium}=await import(pathToFileURL(process.env.SABORA_CI_PLAYWRIGHT_MODULE).href);
-  browser=await chromium.launch({headless:true});
-  const rootContext=await browser.newContext({serviceWorkers:'block',ignoreHTTPSErrors:true});
   const sessionCookie=(cookie)=>({name:cookie.slice(0,cookie.indexOf('=')),value:cookie.slice(cookie.indexOf('=')+1),
    url:origin,secure:true,httpOnly:true,sameSite:'Strict'});
-  await rootContext.addCookies([sessionCookie(rootCookie),sessionCookie(rootProof)]);
-  const rootPage=await rootContext.newPage();
-  const cdp=await rootContext.newCDPSession(rootPage);
-  await cdp.send('WebAuthn.enable');
-  const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
-  await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:{credentialId:Buffer.from(genesisCredential,'base64url').toString('base64'),privateKey:rootKeys.privateKey.export({format:'der',type:'pkcs8'}).toString('base64'),rpId:new URL(origin).hostname,isResidentCredential:true,signCount:0,userHandle:Buffer.from(rootId).toString('base64')}});
   await rootPage.goto(origin+'/#equipo');
   const panel=rootPage.getByRole('region',{name:'Primer ADMIN'});
   await panel.getByRole('button',{name:'Invitar primer ADMIN'}).waitFor();

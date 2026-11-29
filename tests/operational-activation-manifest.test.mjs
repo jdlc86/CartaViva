@@ -127,6 +127,7 @@ test('V2 offline inventory selects the complete identity lifecycle with separate
  const resolver=resolverFor(manifest);
  const resources=await materializeOperationalM3Options({manifest,Pool:FakePool,resolveSecret:async ref=>valueFor.get(ref)??resolver(ref)});
  assert.equal(resources.options.staff.passkey,undefined);
+ assert.equal(resources.options.staff.identityLifecycle.bootstrap.expectedUserId,manifest.staffIdentity.rootUserId);
  assert.equal(typeof resources.options.staff.rootRecovery.publicRecovery.providerForRoot,'function');
  assert.equal(typeof resources.options.staff.identityLifecycle.invitationDispatch.createInvitationProof,'function');
  const keyring=resources.options.staff.identityLifecycle.keyring;
