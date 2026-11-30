@@ -1,0 +1,73 @@
+# CartaViva / Sabora — continuidad de la sesión 56 (30-11-2026)
+
+> CONTINUIDAD, no normativa, autorización ni aceptación. La normativa integrada en main prevalece; una adenda candidata no equivale a norma integrada. Solo jdlc86/CartaViva, un restaurante, dos PWA. Fleetia y cualquier otro proyecto del VPS quedan fuera del ámbito. Prioridad: cerrar el primer despliegue funcional ficticio por V2 sin añadir infraestructura ni repetir trabajos acreditados.
+
+## S56-01 — Apertura y corte verificable
+
+El propietario solicita leer S55 y crear S56. Se conserva S55 como historial y se abre esta continuidad en el [Draft #95 existente](https://github.com/jdlc86/CartaViva/pull/95), sin crear rama ni PR adicional. Referencia inmutable: [S55 hasta S55-40](https://github.com/jdlc86/CartaViva/blob/51841a4079788304eadb89d29ccc3a5e46f20a70/docs/handoffs/SESSION_55_HANDOFF_2026-11-27.md). Se consultaron las versiones en main, docs/s55-dba-operational-handoff y la rama R5. La versión R5 contiene S55-38/39/40, posteriores al corte de main S55-29; existe un salto de numeración S55-30..37 en ese archivo, no se reconstruyen ni se inventan entradas. Para el estado posterior a R3 usar el acta R4 y los informes vinculados.
+
+Consulta directa de GitHub al abrir S56:
+- main: [b986008e85cc551055a88e33ffbc8d8e217d4923](https://github.com/jdlc86/CartaViva/commit/b986008e85cc551055a88e33ffbc8d8e217d4923), coincide con la base del PR #95.
+- [PR #92](https://github.com/jdlc86/CartaViva/pull/92): cerrado y fusionado; HEAD histórico 18d74df0e1f586c5dc7aea117c3d25bad3c3dd6d. R3 GO técnico de integración como candidato para ensayo ficticio, no autorización operativa. No reabrir ni repetir sus desarrollos sin regresión demostrada.
+- PR #95 abierto, Draft, no fusionado, mergeable según metadatos (no aprobación); rama fix/sabora-s55-h1-private-provision-r5, HEAD funcional previo a este documento [51841a4079788304eadb89d29ccc3a5e46f20a70](https://github.com/jdlc86/CartaViva/commit/51841a4079788304eadb89d29ccc3a5e46f20a70).
+- [Informe R5 exacto](https://github.com/jdlc86/CartaViva/blob/51841a4079788304eadb89d29ccc3a5e46f20a70/docs/reviews/SABORA_S55_H1_PRIVATE_PROVISION_R5_2026-11-30.md): GO técnico para revisión de integración; NO-GO operativo. La revisión es del autor; independencia no acreditada.
+
+## S56-02 — Evidencia CI comprobada en GitHub
+
+Corte R5 51841a4079788304eadb89d29ccc3a5e46f20a70: cinco jobs aplicables SUCCESS, dos SKIPPED. Se consultaron los resultados de los jobs de Actions, no se ejecutaron pruebas nuevas ni se releyeron logs completos. No contar ejecuciones repetidas de cobertura UI como controles adicionales.
+
+| Control | Resultado | Evidencia |
+| --- | --- | --- |
+| H6 validate | PASS | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987719/job/142135047888) |
+| web-publication V2 | PASS | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987719/job/142135048380) |
+| Bootstrap PG17 | PASS | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987584/job/142135047603) |
+| CV005 DBA no-superusuario | PASS | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987681/job/142135048070) |
+| functional-ui-gate | PASS | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987523/job/142135047298) |
+| CV005+B2 opt-in | SKIPPED | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987845/job/142135129066) |
+| Aceptación visual final | SKIPPED | [job](https://github.com/jdlc86/CartaViva/actions/runs/46499987523/job/142135049669) |
+
+El cuerpo del PR acredita el ensayo con DBA no-superusuario, nueve LOGIN autenticados por SCRAM, seis HMAC transportados por Bind, rollback, pérdida de confirmación tras COMMIT, denegación de replay y registros de auditoría sin valores sintéticos. Informa árbol probado 0c92089347a21b7aba328a8b428762da8843dd51 y commit automático 8a10e98462324da76199c807e7ac1b7707538215; no se recalculó el árbol en esta apertura. El nuevo commit de continuidad es documental y puede disparar CI: verificar sus propios checks antes de integrar, sin heredar automáticamente los resultados.
+
+## S56-03 — Estado operativo de partida (R4, no reinspeccionado)
+
+Fuente: [acta única R4 del PR #92](https://github.com/jdlc86/CartaViva/pull/92#issuecomment-7288359232), continuidad S55-38/39/40 e informe R5. Main b986008e tiene CI y plan V2 aprobados según R4. La conciliación de lectura de RESTAURANTE informó:
+
+| Elemento | Estado de partida |
+| --- | --- |
+| Genesis 103 migraciones | Aplicadas una vez; preservar ledger y recibo original |
+| 23 LOGIN Sabora | Existentes |
+| Sujeto Auth inicial | Uno preparado; cero personal y cero titulares |
+| Stage inicial | 27 archivos privados conservados según R4 |
+| Delta H1 | 15 SQL, NOT RUN |
+| Provisión H1 | 9 LOGIN adicionales y 6 firmantes, NOT RUN |
+| Perfil efectivo de logs del proveedor | NOT RUN para requisitos R5 |
+| Preflight 32 conexiones/HMAC | NOT RUN |
+| Primer arranque ficticio | NO-GO operativo |
+| Auth alojado AP-01..09, Resend real, dispositivos físicos | NOT RUN; calendario según V2 y autorizaciones correspondientes |
+| Aceptación funcional y visual de ambas PWA | Pendiente del propietario |
+
+Identidades de integridad informadas por R5: árbol genesis 634d7e863554ba4d5704275164abbd30213d16b7; manifiesto de los 15 SQL del delta f9cfffdcbadc0599797484e4c30db987b31acf4335a64818ef7a0ac0c3925eeb. No recalculados aquí. No se repite genesis, no se eliminan ni reetiquetan recibos, no se regenera el stage a ciegas ni se crean identidades redundantes.
+
+## S56-04 — Bloqueo concreto R5 y límites
+
+La adaptación aprobada por el propietario en S55-39 usa SCRAM calculado en custodia, parámetros Bind para los HMAC y comprobación de la política efectiva de logging antes de enviar secretos, manteniendo auditoría, transacción y ACL. La [adenda V2 §11 candidata](https://github.com/jdlc86/CartaViva/blob/51841a4079788304eadb89d29ccc3a5e46f20a70/docs/architecture/SABORA_SIMPLIFIED_DEPLOYMENT_V2.md) aún no está integrada. La evidencia de laboratorio no acredita la configuración, hooks, acceso, retención ni exportaciones de logs de Supabase alojado. Verificar por canal admitido, mediante metadatos y evidencia sintética autorizada; no extraer logs históricos con posibles secretos. Si no se acredita el perfil, STOP de provisión, sin apagar auditoría ni eludir controles.
+
+El delta no contiene los secretos de provisión y tiene autorización/canal independientes: puede avanzar en el SHA original b986008e si se acredita una nueva ventana DBA con exclusión efectiva y el canal autorizado, sin sortear el bloqueo de herramientas descrito en R4. No confundir la posibilidad técnica con autorización actual.
+
+El vínculo R5 propuesto es exclusivo de provisión y exige aprobación específica, digests exactos de genesis/delta/stage/inventario/ROOT y destino limpio aprobado en main; conserva los recibos originales. No extiende automáticamente la admisión del controlador V2 ni la emisión de concesión ROOT. Antes de activar con un SHA nuevo, verificar la compatibilidad de esas referencias sin reetiquetar recibos. La aprobación previa de genesis V2 §9 no se extrapola al delta ni al nuevo vínculo. No se da por aprobado ese mecanismo.
+
+## S56-05 — Orden de cierre propuesto, sin nuevos circuitos
+
+1. Revisar R5 de forma diferencial, preferentemente independiente; limitar cambios a bloqueos demostrados. Comprobar CI del HEAD exacto y solicitar autorización de integración cuando proceda. No abrir otro PR por esta continuidad.
+2. En paralelo si existe autorización y canal admitido, resolver las dos puertas reales independientes: ventana de exclusión DBA para el delta y evidencia de política efectiva de logs para la provisión. Mantener el SHA y los recibos originales del delta si se ejecuta en b986008e. Conciliar de solo lectura ante resultado incierto, nunca reintentar a ciegas.
+3. Aprobar explícitamente el vínculo si resulta necesario, integrar el candidato autorizado y comprobar la CI/artefactos del SHA final de main y la compatibilidad de recibos en el controlador y emisión ROOT. Usar el mismo procedimiento V2 y operador S51; completar delta si sigue pendiente, provisionar 9 LOGIN/6 firmantes y verificar 32 conexiones/HMAC, sin reprovisionar las existentes.
+4. Cerrar las puertas operativas V2 restantes: controlador, receptor durable de alertas y acuse, egress, redes/aislamiento absoluto, TLS y credenciales/Environment exclusivos de Sabora; reutilizar pruebas y recibos válidos, no añadir infraestructura. Obtener autorización de activación del SHA final. Comprobar /ready y ambas PWA por HTTPS tras el arranque.
+5. Validar ROOT/primer ADMIN, Auth alojado AP-01..09, Resend, dispositivos físicos y recorridos funcionales/visuales de ambas PWA conforme a normativa. La aceptación corresponde al propietario. Para el primer ensayo conservar ámbito testDataOnly=true, realUsersAllowed=false, backupPerformed=false y restorePerformed=false, y la excepción exacta V2 §§7–10. No declarar GO para uso real.
+
+Estas son prioridades propuestas, no cambios normativos ni nuevas puertas. No dar por cerrado H1-A (reconciliación remota incierta, retención en parada total y aceptación alojada mantienen sus límites documentados) ni H2 por el merge de R3 o por CI verde.
+
+## S56-06 — Referencias obligatorias y dictamen de apertura
+
+Antes de implementar o intervenir, leer normativa vigente y contrastar candidatos: [AGENTS](../../AGENTS.md), [RF](../REQUISITOS_FUNCIONALES.md), [NF](../architecture/SABORA_FUNCTIONAL_CONTRACT_CONSOLIDATED_V1.md), [contrato visual](../DESIGN_SYSTEM_CONTRACT.md), [estilo aprobado](../design/APPROVED_VISUAL_STYLE_AUDIT_V1.md), [home](../design/screens/SABORA_HOME_IMPLEMENTATION_V1.md), [aprobaciones](../design/APPROVAL_REGISTER.md), [gate visual](../design/VISUAL_CONTROL_GATE.md), [matriz](../design/FUNCTIONAL_UI_COVERAGE.json), [tablero](../tracking/SABORA_LIVE_PROJECT_TRACKER.md), [ROOT/ADMIN](../architecture/SABORA_ROOT_ADMIN_SINGLE_WRITER_CONTRACT.md), [ciclo personal](../security/SABORA_STAFF_IDENTITY_LIFECYCLE_V1.md), [V2](../architecture/SABORA_SIMPLIFIED_DEPLOYMENT_V2.md), [autorización](../SABORA_AUTHORIZATION_GATE.md), [encargo S55 R5](../assignments/CODEX_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md). Antes de utilizar Antigravity leer íntegramente [guía](../integrations/SABORA_ANTIGRAVITY_FUTURE_SESSIONS_GUIDE_V1.md) y [puente](../integrations/SABORA_ANTIGRAVITY_GITHUB_TASK_BRIDGE_V2.md).
+
+**Dictamen:** R5 GO técnico para revisión de integración, no merge autorizado por esta apertura. Primer despliegue y uso real NO-GO operativo. Solo consulta de documentación, metadatos y resultados CI de GitHub y creación de continuidad en la rama existente; no auditoría independiente, no prueba nueva, no cambio de código, normativa, tablero, matriz, main, secretos, SQL/Auth/Resend real, VPS ni Fleetia. No se concede autorización de ninguna operación real. Actualizar S56 con hitos completos, SHA exactos, evidencias y separación entre implementación, pruebas ejecutadas, validación técnica y aceptación.
