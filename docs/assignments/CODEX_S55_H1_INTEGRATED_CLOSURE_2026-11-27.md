@@ -130,3 +130,62 @@ Partir del main operativo `b986008e85cc551055a88e33ffbc8d8e217d4923`, leer AGENT
 ### Entrega
 
 Un bloque completo de código, pruebas integradoras robustas, evidencia por SHA, informe único con dictamen técnico de integración y operativo separados, actualización de la normativa candidata y continuidad. Revisar el candidato antes de solicitar merge; no fusionar unilateralmente. La autorización del delta de 15 SQL sigue independiente y no exige material HMAC/password del runtime. El bloqueo previo de herramienta continúa sin causa identificada: no reenviar la operación bloqueada ni buscar vías para sortearla. No realizar operaciones DBA reales en R5, ni acceder a credenciales reales, VPS, Supabase/Resend alojados o Fleetia. No desplegar ni emitir grant ROOT. La autorización del propietario para desarrollar no autoriza cambiar el SHA operativo, ejecutar SQL nuevo ni activar servicios. No duplicar el trabajo R4. Criterio de cierre técnico: candidato completo y verificable, listo para revisión de integración; el cierre operativo exige evidencia real posterior.
+
+
+## R6 — Compatibilidad de la provisión privada con Supabase alojado (30-11-2026)
+
+**Encargo de ingeniería y verificación, no autorización operativa.** El propietario solicita preparar el cierre del hallazgo S56-08 y descarta depender del soporte de OpenAI como vía de resolución. Trabajar exclusivamente en [Draft #95](https://github.com/jdlc86/CartaViva/pull/95), rama `fix/sabora-s55-h1-private-provision-r5`. El alcance R6 sustituye al de ejecución de los encargos anteriores para esta tarea. No fusionar, desplegar, ejecutar el delta ni provisionar RESTAURANTE. No repetir la llamada bloqueada ni buscar mecanismos de evasión de controles de plataforma.
+
+### 1. Objetivo y fuentes
+
+Cerrar, si es técnicamente posible sin degradar las garantías aprobadas, la incompatibilidad del transporte R5 con el perfil PostgreSQL gestionado observado en RESTAURANTE. Entregar un candidato completo, probado y listo para revisión de integración; si existe una imposibilidad material, demostrarla y entregar un dictamen NO-GO con la mínima decisión de producto/seguridad pendiente. No limitarse a otro análisis de los mismos logs ni declarar GO ficticio.
+
+Leer íntegramente AGENTS.md y la normativa aplicable de main, V2 §§8–10, la decisión candidata V2 §11, CV005, contrato ROOT/ADMIN y las secciones R5 de este encargo. Contrastar las siguientes fuentes:
+- [S56-08: hallazgo y alcance](https://github.com/jdlc86/CartaViva/blob/f537713d427ac48dd5d6c1772a23739b2135cc35/docs/handoffs/SESSION_56_HANDOFF_2026-11-30.md#s56-08--investigación-del-canal-y-compatibilidad-real-de-r5-con-restaurante).
+- [Informe R5](../reviews/SABORA_S55_H1_PRIVATE_PROVISION_R5_2026-11-30.md), [acta R4](https://github.com/jdlc86/CartaViva/pull/92#issuecomment-7288359232), [procedimiento S55-24/S55-26](../reviews/SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md).
+- [Guard de política de registros R5](https://github.com/jdlc86/CartaViva/blob/51841a4079788304eadb89d29ccc3a5e46f20a70/scripts/ops/sabora-s55-h1-runtime-provision.mjs#L120-L137), ejecutor privado y harness DBA PG17 existente.
+- Documentación oficial y código fuente PG17 de logging CSV/JSON, procesamiento de errores PL/pgSQL, protocolo Bind, ALTER ROLE, pg_stat_statements y auto_explain; documentación vigente de Supabase sobre parámetros admitidos, redacción de credenciales, registros y exportaciones. Citar versión y fuentes efectivamente consultadas. No asumir que upstream equivale a Supabase gestionado.
+
+### 2. Estado y evidencia de partida
+
+Main operativo `b986008e85cc551055a88e33ffbc8d8e217d4923`; candidato funcional R5 `51841a4079788304eadb89d29ccc3a5e46f20a70` con 5/5 jobs aplicables PASS, CV005+B2 y aceptación visual SKIPPED. Documentación S56 hasta `f537713d427ac48dd5d6c1772a23739b2135cc35`. Verificar HEAD y diff efectivos al iniciar; no heredar CI al nuevo SHA.
+
+Consulta de lectura por conector RESTAURANTE (PG17.11), no por sesión DBA directa:
+
+| Ajuste | Valor observado | Contexto/origen relevante |
+| --- | --- | --- |
+| log_destination | csvlog | sighup / configuration file |
+| log_error_verbosity | default | superuser / default |
+| log_parameter_max_length | -1 | superuser / default |
+| auto_explain.log_min_duration | 10000 | superuser / configuration file |
+| log_statement | ddl | superuser / configuration file |
+| log_min_messages | warning | superuser / default |
+| log_min_error_statement | error | superuser / default |
+| log_parameter_max_length_on_error | 0 | user / default |
+| debug_print_parse, rewritten, plan | off | user / default |
+| pgaudit.log / pgaudit.log_parameter | none / off | superuser / default |
+| pg_stat_statements.track | top | superuser / default |
+| auto_explain.log_nested_statements | off | superuser / default |
+
+Los cuatro primeros divergen del guard R5. Si se reproducen en la conexión DBA, el guard deniega antes de transmitir valores. No se ha ejecutado el guard operativo. No se conocen todos los hooks, settings, lectores, retención ni destinos efectivos del proveedor. No afirmar que los valores de la sesión del conector sean prueba de la sesión DBA; distinguir observación, hipótesis y resultado.
+
+R4 informa 103 migraciones genesis aplicadas una vez, 23 LOGIN, un sujeto Auth inicial, cero personal y titulares, 15 SQL delta aún no ejecutados, stage H1 de 27 nuevos archivos y 27 archivos anteriores conservados. Provisión de 9 LOGIN y 6 firmantes NOT RUN. No regenerar ni transportar secretos reales. El rechazo de admisión de la llamada delta sigue independiente y sin causa interna determinada; no se convierte en objetivo de implementación R6.
+
+### 3. Trabajo exigido
+
+1. **Reproducción primero.** Ejecutar el mismo harness DBA PG17 desechable y el ejecutor R5 con los valores observados, usando DBA NOSUPERUSER con autoridad CV005 y credenciales exclusivamente sintéticas. Registrar el rechazo del guard antes de envío de material y la diferencia entre el perfil R5 ya acreditado y el perfil alojado. Reproducir PG17.11 cuando esté disponible; si se usa otro minor, identificarlo y justificar el alcance. No tocar el servidor operativo.
+2. **Análisis de viabilidad.** Establecer qué garantías pueden demostrarse bajo csvlog y la política gestionada: registros normales, parámetros, consultas internas, contextos/detalles de error, excepciones anidadas, estadísticas/telemetría, auto_explain, hooks y exportaciones. Revisar la frontera de los dos escritores temporales, incluso los errores capturados. Tratar passwords, verificadores SCRAM y HMAC en cualquier representación reversible como material sensible. Separar ausencia de una fuga observada de garantía de ausencia. Identificar con precisión si los controles requeridos son modificables por el DBA, solo por proveedor o incompatibles con la configuración observada; no suponer que un setting se puede cambiar por tener CREATEROLE.
+3. **Adaptación mínima si viable.** Conservar el circuito S51/S55, custodia, parámetros de seguridad, auditoría, roles, permisos, atomicidad, recibos y control fail-closed. No sustituir simplemente stderr por csvlog, aceptar parámetros ilimitados, ignorar consultas internas, apagar auditoría, alterar logging global, confiar en redacción no demostrada ni introducir privilegios persistentes adicionales. Mantener la decisión §11; cualquier desviación sustantiva requiere propuesta explícita y aprobación previa, no reinterpretación. Si una variante segura exige capacidades no disponibles en el proveedor, documentar el límite y no introducir una solución ficticia. Continuar con todo lo resoluble de forma independiente.
+4. **Pruebas integradoras.** Reutilizar la batería PG17/DBA y añadir la configuración observada como perfil de regresión; ejecutar la provisión candidata solamente en laboratorio. Comprobar nueve LOGIN con SCRAM real, seis firmantes con bytes exactos y firmas verificables, ACL/CV005, catálogo, dos ledgers, rechazo de replay y rollback. Incluir éxito, error de validación, error del escritor interno/DDL, error de parámetros, cancelación/interrupción y pérdida de confirmación tras COMMIT; comprobar estados y conciliación sin repetir mutaciones. Revisar registros CSV completos (incluidos campos de statement, detail, context, internal_query), salida del cliente, SQL/argv estático, estadísticas y telemetría de las extensiones reproducidas. Usar canarios sintéticos únicos, detectar valores originales, verificadores y representaciones reversibles pertinentes; no imprimir material sensible en CI. Incluir control positivo de detección de fugas y eventos de auditoría esperados, para que registros vacíos o una inspección incompleta no den PASS. Añadir negativas de perfil no acreditado y conservar rechazo anterior cuando corresponda. Si el perfil observado no puede admitirse con seguridad, el resultado correcto es rechazo demostrado, no PASS de provisión.
+5. **Compatibilidad de recibos y release.** Verificar si el binding candidato R5 sigue siendo suficiente para provisión y qué queda pendiente en el controlador V2 y la emisión ROOT. Preservar genesis (103 SQL) y delta (15 SQL) byte a byte; árbol genesis histórico `634d7e863554ba4d5704275164abbd30213d16b7`, manifiesto delta `f9cfffdcbadc0599797484e4c30db987b31acf4335a64818ef7a0ac0c3925eeb`. No editar/reetiquetar recibos, regenerar el stage, repetir alta ROOT ni ampliar excepciones genéricas. El uso del vínculo requiere aprobación específica. Proponer solo cambios de integración imprescindibles y verificarlos; no crear infraestructura adicional ni cambiar el procedimiento de despliegue por conveniencia.
+
+### 4. Criterios de entrega y aceptación
+
+En el mismo Draft #95 publicar una única revisión R6 (ampliar el informe R5 o enlazar una única sección R6), actualización de continuidad S56 y evidencia exacta de código/CI. No crear otro PR ni duplicar suites existentes. Ejecutar los cinco controles aplicables y las pruebas integradoras reforzadas en Linux; si se omite un control, indicar razón, no contabilizarlo como PASS. Indicar SHA, árbol, configuración efectiva de laboratorio, escenarios y resultado, enlaces a jobs, comparación de los 103+15 SQL, hallazgos de seguridad, limitaciones y cualquier decisión no aprobada.
+
+Entregar tabla de estados PASS/FAIL/NOT RUN por requisito y dos dictámenes separados:
+- **GO técnico para revisión de integración** solo si el perfil compatible y la custodia están acreditados en laboratorio con auditoría preservada, compatibilidad del candidato comprobada y negativas vigentes. No sustituye revisión independiente ni autoriza merge.
+- **NO-GO técnico** si la adaptación no es demostrablemente segura o requiere una decisión nueva; explicar qué impide terminar y la mínima decisión necesaria, sin ocultar el bloqueo.
+- **NO-GO operativo** en ambos casos hasta acreditar sesión DBA directa, cobertura y política efectiva del proveedor, autorizaciones, recibos y demás puertas V2. Describir cómo acreditar estos requisitos mediante metadatos y evidencia sintética autorizada, sin consultar logs históricos sensibles; no declarar validación alojada por inferencia.
+
+**Restricciones:** solo código/documentación/CI y laboratorio desechable del repositorio jdlc86/CartaViva. No acceder a secretos reales, modificar Supabase/Resend, ejecutar SQL operativo, usar VPS/Gateway para mutaciones, modificar main, realizar merge, desplegar, emitir grant ROOT ni tocar Fleetia u otros proyectos. No esperar a soporte para el trabajo resoluble, no eludir controles de plataforma ni de Sabora. No reabrir funcionalidades H1 ni añadir complejidad al despliegue. AP-01..09 y aceptación de proveedores/dispositivos conservan el calendario aprobado. Entregar una conclusión útil incluso si no es posible cerrar el requisito; no presentar otro encargo parcial como hito terminado.
