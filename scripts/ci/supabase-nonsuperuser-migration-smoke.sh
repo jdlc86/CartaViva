@@ -438,7 +438,7 @@ assert.deepEqual(inventory.slots.slice(0,23),base.slots);
 assert.equal(Object.keys(material.secrets).length,27);
 const secrets=Object.fromEntries(h1SqlSecretRefs(inventory).map(ref=>[ref,material.secrets[ref]]));
 const run=(role,input)=>spawnSync('docker',['exec','-i',c,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',role,'-d',d,'--file=-'],
- {input,encoding:'utf8',stdio:['pipe','pipe','pipe']});
+ {input,encoding:'utf8',stdio:['pipe','pipe','pipe'],maxBuffer:24*1024*1024});
 const sql=(role,input)=>{
  const result=run(role,input);
  if(result.status!==0)throw Error('fixture_sql_failed');
@@ -474,7 +474,7 @@ const reject=(result,marker)=>{
 // Default role settings are unsafe. Verify the guard before synthetic Bind
 // values are sent, then configure the supported profile on this fixture only.
 reject(run(dba,input),'sabora_h1_provision_log_policy_denied');
-sql('postgres',`CREATE EXTENSION pg_stat_statements;
+sql('postgres',`CREATE EXTENSION pg_stat_statements WITH SCHEMA public;
  ALTER ROLE ${dba} SET log_statement='all';
  ALTER ROLE ${dba} SET log_error_verbosity='terse';
  ALTER ROLE ${dba} SET log_parameter_max_length=0;
@@ -554,7 +554,9 @@ assert.match(audit,/sabora_h1_password_written:sabora_floor_push_login/);
 assert.match(audit,/sabora_h1_signer_written:h1_/);
 assert.match(audit,/sabora_h1_signer_write_failed/);
 assert.doesNotMatch(audit,/ERROR:\s+fixture_hmac_error/,'raw nested error reached the log');
-verifyNoValue(sql(dba,'SELECT query FROM public.pg_stat_statements'));
+// The collector is inspected by the fixture administrator. The restricted
+// installer has neither telemetry access nor visibility into other sessions.
+verifyNoValue(sql('postgres','SELECT query FROM public.pg_stat_statements'));
 console.log('sabora_h1_private_transport_scram_bind_audit_and_rollback_verified');
 const literal=v=>Array.isArray(v)?'ARRAY['+v.map(literal).join(',')+']':typeof v==='boolean'?String(v):"'"+v.replaceAll("'","''")+"'";
 const pool=role=>({connect:async()=>({async query(q,args=[]){
