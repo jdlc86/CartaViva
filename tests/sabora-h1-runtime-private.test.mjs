@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync,lstatSync} from 'node:fs';
+import {lstatSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes,createECDH} from 'node:crypto';
@@ -8,7 +8,10 @@ import {describeOperationalSqlContract} from '../apps/api/src/operational-activa
 import {PILOT_ACTIVATION_REQUIREMENTS} from '../apps/api/src/pilot-activation-gate.mjs';
 import {firstTestRuntime} from '../scripts/ops/sabora-s51-first-test-runtime.mjs';
 import {prepareH1RuntimeMaterial,h1RuntimeSecretRefs,h1SqlSecretRefs} from '../scripts/ops/sabora-s55-h1-runtime-provision.mjs';
-import {writeH1PrivateStage,readH1PrivateStage} from '../scripts/ops/sabora-s55-h1-runtime-private.mjs';
+import {writeH1PrivateStage,readH1PrivateStage,executeH1ProvisionOnce,verifyExistingH1ProvisionEvidence}
+ from '../scripts/ops/sabora-s55-h1-runtime-private.mjs';
+import {H1_DELTA_MANIFEST_SHA256,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256} from '../scripts/ops/sabora-release-sql-delta.mjs';
+import {sha256} from '../scripts/ops/sabora-release-protected-store.mjs';
 const random=()=>randomBytes(32).toString('base64url');
 const base=()=>({schema:'sabora-runtime-provision-inventory/v1',project:'sabora',genesisFictitiousOnly:true,
  keyId:'ci_old_key',validUntil:new Date(Date.now()+3600000).toISOString(),
@@ -37,6 +40,57 @@ test('private H1 material extends actual S51 contract and yields exactly the 32-
  assert.throws(()=>prepareH1RuntimeMaterial(old,{...p,resendPort:14443},e),/provision_invalid/);
  assert.throws(()=>prepareH1RuntimeMaterial(old,p,{...e,authAdmin:'bad'}),/provision_invalid/);
  assert.throws(()=>prepareH1RuntimeMaterial({...old,validUntil:'2026-01-01T00:00:00.000Z'},p,e),/provision_invalid/);
+});
+
+test('only an explicitly approved binding reuses the unchanged R4 stage, Auth and delta receipts for R5 provisioning',()=>{
+ const sha='a'.repeat(40),sourceSha='b986008e85cc551055a88e33ffbc8d8e217d4923',projectId='byhvmumqivmunkmomhup';
+ const stage={stageSha256:'b'.repeat(64),receipt:{releaseSha:sourceSha,inventorySha256:'c'.repeat(64)},
+  inventory:{staffIdentity:{rootUserId:provider().rootUserId}}};
+ const prepared={projectId,releaseSha:sourceSha,subjectId:stage.inventory.staffIdentity.rootUserId,resultSha256:'d'.repeat(64)};
+ const expected={databaseIdentitySha256:'e'.repeat(64),databaseTlsIdentitySha256:'f'.repeat(64)};
+ const genesis={sqlResultSha256:'1'.repeat(64),appliedLedgerSha256:'2'.repeat(64),completedAt:'2026-11-24T00:00:00.000Z'};
+ const sourceDelta={schema:'sabora-h1-delta-result/v1',repository:'jdlc86/CartaViva',projectId,releaseSha:sourceSha,
+  database:'postgres',postgresMajor:17,sourceSystemIdSha256:expected.databaseIdentitySha256,
+  databaseTlsIdentitySha256:expected.databaseTlsIdentitySha256,genesisResultSha256:genesis.sqlResultSha256,
+  genesisLedgerSha256:genesis.appliedLedgerSha256,manifestSha256:H1_DELTA_MANIFEST_SHA256,
+  appliedLedgerSha256:H1_DELTA_LEDGER_SHA256,ledger:H1_DELTA_LEDGER,completedAt:'2026-11-30T00:00:00.000Z',status:'catalog-ledger-verified'};
+ const deltaBytes=Buffer.from(JSON.stringify(sourceDelta)),binding={schema:'sabora-h1-provision-evidence-binding/v1',
+  repository:'jdlc86/CartaViva',projectId,sourceSha,targetSha:sha,genesisResultSha256:genesis.sqlResultSha256,
+  deltaManifestSha256:H1_DELTA_MANIFEST_SHA256,deltaResultSha256:sha256(deltaBytes),stageSha256:stage.stageSha256,
+  inventorySha256:stage.receipt.inventorySha256,rootAuthResultSha256:prepared.resultSha256};
+ const context={expected,genesis};
+ const verify=(body=binding,options={})=>{
+  const bytes=Buffer.from(JSON.stringify(body));
+  return verifyExistingH1ProvisionEvidence(bytes,{sha,stage,prepared,deltaBytes,context,approvedDigest:sha256(bytes),...options});
+ };
+ assert.equal(verify().resultSha256,sha256(deltaBytes));
+ assert.equal(verify().count,15);
+ assert.throws(()=>verify(binding,{approvedDigest:'1'.repeat(64)}),/binding_not_authorized/);
+ for(const patch of [{sourceSha:'b'.repeat(40)},{targetSha:'b'.repeat(40)},{stageSha256:'1'.repeat(64)},
+  {rootAuthResultSha256:'1'.repeat(64)},{deltaResultSha256:'1'.repeat(64)},{extra:true}])
+  assert.throws(()=>verify({...binding,...patch}),/binding_invalid/);
+ assert.throws(()=>verify(binding,{prepared:{...prepared,subjectId:'another_subject'}}),/binding_invalid/);
+ assert.throws(()=>verify(binding,{stage:{...stage,receipt:{...stage.receipt,releaseSha:sha}}}),/binding_invalid/);
+ for(const patch of [{releaseSha:sha},{databaseTlsIdentitySha256:'1'.repeat(64)},{ledger:H1_DELTA_LEDGER.slice(0,-1)}]){
+  const changed=Buffer.from(JSON.stringify({...sourceDelta,...patch}));
+  assert.throws(()=>verify({...binding,deltaResultSha256:sha256(changed)},{deltaBytes:changed}),/delta_result_scope/);
+ }
+});
+
+test('provision success receipt excludes client output and prohibits replay across bound SHAs',{skip:process.platform==='win32'},()=>{
+ const output=mkdtempSync(join(tmpdir(),'sabora-ci-h1-receipts-'));
+ try{
+  const record={releaseSha:'b'.repeat(40),evidenceSourceSha:'a'.repeat(40)};
+  const executed={status:0,stdout:'sabora_h1_runtime_provision_verified\n',stderr:'private fixture diagnostic'};
+  executeH1ProvisionOnce({output,record,stdin:'synthetic program',execute:()=>executed});
+  const receipt=readFileSync(join(output,'h1-runtime-result-'+record.releaseSha+'.json'),'utf8');
+  assert.ok(!receipt.includes(executed.stderr));
+  assert.equal(JSON.parse(receipt).status,'catalog-verified');
+  assert.equal(JSON.parse(receipt).addedLogins,9);
+  assert.equal(JSON.parse(receipt).addedSigningKeys,6);
+  assert.throws(()=>executeH1ProvisionOnce({output,record:{...record,releaseSha:'c'.repeat(40),
+   evidenceSourceSha:record.releaseSha},stdin:'synthetic program',execute:()=>assert.fail('automatic replay')}),/previous_attempt/);
+ }finally{rmSync(output,{recursive:true,force:true});}
 });
 test('private stage is exclusive and checked byte-for-byte, including the new secrets',{skip:process.platform==='win32'},()=>{
  const parent=mkdtempSync(join(tmpdir(),'sabora-private-stage-')),path=join(parent,'h1'),sha='a'.repeat(40);

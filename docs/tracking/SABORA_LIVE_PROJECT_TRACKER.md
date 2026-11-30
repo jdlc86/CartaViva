@@ -2024,3 +2024,7 @@ Draft [#92](https://github.com/jdlc86/CartaViva/pull/92), corte de código `0df8
 ## 215. S55 R3 — arranque inicial de ROOT (29-11-2026)
 
 El Draft #92 conecta Auth vacío, emisión DBA privada, primera passkey en Gestión y consumo atómico. La admisión H1 incorpora la entrada 15 del delta junto a los 14 blobs revisados y el árbol original de 103 migraciones. El ensayo reutiliza PostgreSQL 17, Fastify y Chromium con Auth simulado, y continúa hasta primer ADMIN y titularidad. El informe concentra el procedimiento y el dictamen por corte. La activación del ensayo y el uso real siguen en NO-GO. [Informe R3](../reviews/SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md#r3--arranque-inicial-de-root-desde-auth-vacío-29-11-2026).
+
+## 216. S55 R5 — transporte privado de provisión H1 (30-11-2026)
+
+Candidato para revisión con nueve verificadores SCRAM y seis HMAC transportados por Bind en la transacción existente. El guard verifica la política de sesión antes de enviar secretos y conserva la auditoría. Genesis (103) y el delta (15) mantienen sus bytes. El vínculo de provisión desde el SHA original mantiene los recibos y exige decisión separada. NO-GO operativo mientras falten la evidencia del proveedor y las autorizaciones de ejecución. [Informe y pruebas R5](../reviews/SABORA_S55_H1_PRIVATE_PROVISION_R5_2026-11-30.md).
