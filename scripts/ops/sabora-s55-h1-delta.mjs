@@ -42,6 +42,41 @@ END; $s55_delta_acl$;
 CREATE TRIGGER sabora_h1_delta_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON ${table}
  FOR EACH STATEMENT EXECUTE FUNCTION sabora_migration_meta.reject_ledger_mutation();
 `;
+
+// Like the S51 genesis guard, check the entire Sabora role graph on both
+// sides of every COMMIT. H1 is an upgrade: the pre-existing runtime LOGINs
+// must remain exactly the same identities, not become a new role authority.
+// The snapshot is session-local and contains catalog identities only.
+const H1_DELTA_LOGIN_SNAPSHOT_SQL=`CREATE TEMP TABLE sabora_h1_existing_logins ON COMMIT PRESERVE ROWS AS
+ SELECT oid,rolname FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin;
+`;
+export const H1_DELTA_CV005_SQL=`DO $s55_cv005$ BEGIN
+ IF current_user<>session_user THEN RAISE EXCEPTION 'sabora_h1_delta_role_changed'; END IF;
+ IF (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname) ORDER BY oid)
+     FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin)
+    IS DISTINCT FROM
+    (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname) ORDER BY oid)
+     FROM pg_temp.sabora_h1_existing_logins)
+ THEN RAISE EXCEPTION 'sabora_h1_delta_login_set_changed'; END IF;
+ IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND
+  (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR
+   ((rolcanlogin OR right(rolname,9)='_fn_owner') AND rolinherit)))
+ THEN RAISE EXCEPTION 'sabora_h1_delta_unsafe_role_attributes'; END IF;
+ IF EXISTS (
+  SELECT 1 FROM pg_catalog.pg_auth_members m
+   JOIN pg_catalog.pg_roles g ON g.oid=m.roleid
+   JOIN pg_catalog.pg_roles member ON member.oid=m.member
+   JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor
+  WHERE (left(g.rolname,7)='sabora_' OR left(member.rolname,7)='sabora_')
+   AND NOT (left(g.rolname,7)='sabora_' AND member.rolname=session_user::text
+    AND grantor.rolsuper AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option)
+ ) THEN RAISE EXCEPTION 'sabora_h1_delta_unsafe_membership'; END IF;
+ IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_namespace n ON n.nspname='sabora'
+  WHERE left(r.rolname,7)='sabora_' AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))
+ THEN RAISE EXCEPTION 'sabora_h1_delta_residual_schema_create'; END IF;
+END; $s55_cv005$;
+`;
+
 // Same catalog checks as the original disposable DBA harness; they run before
 // the success marker in BOTH the lab and the approved operator session.
 export const H1_DELTA_CATALOG_SQL=`DO $s55_catalog_1$ BEGIN
@@ -173,14 +208,14 @@ export function buildH1DeltaSql(root,{manifest=buildMigrationManifest(root),read
   const cut=begin[0].index+begin[0][0].length;
   const insert=`INSERT INTO ${table}(ordinal,name,sha256) VALUES (${entry.ordinal},'${entry.name}','${entry.sha256}');\n`;
   return sql.slice(0,cut)+'\n'+(index===0?createLedger:'')+checkPrefix(index)+
-   sql.slice(cut,end[0].index)+'\n'+insert+checkPrefix(index+1)+sql.slice(end[0].index)+'\n';
+   sql.slice(cut,end[0].index)+'\n'+H1_DELTA_CV005_SQL+insert+checkPrefix(index+1)+sql.slice(end[0].index)+'\n'+H1_DELTA_CV005_SQL;
  });
  // Keep every original transaction and record its exact bytes within it.
  // No automatic retry: a partial ledger requires explicit reconciliation.
  return `DO $s55_lock$ BEGIN
  IF NOT pg_catalog.pg_try_advisory_lock(513046,1) THEN RAISE EXCEPTION 'sabora_h1_delta_concurrent'; END IF;
  IF pg_catalog.to_regclass('${table}') IS NOT NULL THEN RAISE EXCEPTION 'sabora_h1_delta_already_started'; END IF;
-END; $s55_lock$;\n`+guard(genesisRows)+pieces.join('\n')+guard(genesisRows)+
+END; $s55_lock$;\n`+guard(genesisRows)+H1_DELTA_LOGIN_SNAPSHOT_SQL+H1_DELTA_CV005_SQL+pieces.join('\n')+guard(genesisRows)+
  checkPrefix(H1_DELTA_ENTRIES.length)+H1_DELTA_CATALOG_SQL+`SELECT 'sabora_h1_delta_ledger:' || (${ledgerSelect})::text;
 SELECT 'sabora_h1_delta_catalog_ledger_verified';\n`;
 }

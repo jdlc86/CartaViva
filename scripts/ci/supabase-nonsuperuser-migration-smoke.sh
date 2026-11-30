@@ -378,6 +378,38 @@ echo 'sabora_s51_nonsuperuser_atomic_ledger_verified'
 # records its own delta row. The original 103-row ledger remains untouched.
 delta_sql="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.sql"
 delta_log="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.log"
+# Security regression in the same disposable DBA fixture: introduce a residual
+# privilege or change an existing synthetic LOGIN inside the first transaction.
+# The shared guard must stop BEFORE COMMIT, including the corresponding ledger.
+# No source migration file is modified by these negative cases.
+for scenario in residual_create login_change; do
+ node --input-type=module -e '
+  import {buildH1DeltaSql,H1_DELTA_CV005_SQL} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+  const fixtures={
+   residual_create:"GRANT CREATE ON SCHEMA sabora TO sabora_h6_fn_owner;",
+   login_change:"ALTER ROLE sabora_ci_s51_staff_login NOLOGIN;"
+  };
+  const mutation=fixtures[process.argv[1]];
+  const sql=buildH1DeltaSql(process.cwd());
+  const anchor=H1_DELTA_CV005_SQL+"INSERT INTO sabora_migration_meta.applied_h1_delta(ordinal,name,sha256) VALUES (1,";
+  if(!mutation||sql.split(anchor).length!==2)throw Error("delta_fixture_boundary_missing");
+  process.stdout.write(sql.replace(anchor,()=>mutation+"\n"+anchor));
+ ' "$scenario" > "$delta_sql"
+ if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
+  < "$delta_sql" > "$delta_log" 2>&1; then
+  echo 'sabora_h1_delta_cv005_negative_not_denied' >&2; exit 1
+ fi
+ case "$scenario" in
+  residual_create) grep -Fq 'sabora_h1_delta_residual_schema_create' "$delta_log";;
+  login_change) grep -Fq 'sabora_h1_delta_login_set_changed' "$delta_log";;
+ esac
+ [[ "$(docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" -c \
+  "SELECT to_regclass('sabora_migration_meta.applied_h1_delta') IS NULL
+   AND (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103
+   AND NOT has_schema_privilege('sabora_h6_fn_owner','sabora','CREATE')
+   AND (SELECT rolcanlogin FROM pg_roles WHERE rolname='sabora_ci_s51_staff_login')")" == t ]]
+done
+echo 'sabora_h1_delta_cv005_precommit_rollback_verified'
 node scripts/ops/sabora-s55-h1-delta.mjs > "$delta_sql"
 docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
  < "$delta_sql" > "$delta_log"
