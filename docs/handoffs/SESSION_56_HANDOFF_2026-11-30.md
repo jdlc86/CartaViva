@@ -82,3 +82,33 @@ Consulta directa de metadatos de dos jobs históricos exclusivos de Sabora: pref
 **Conclusión:** frontera del incidente localizada en la admisión de la llamada, no en un error de PostgreSQL, TLS, script ejecutado o job fallido de Gateway. Motivo interno exacto NO DETERMINADO. No hay evidencia de un bloqueo general de la cuenta Gateway ni de que el problema se deba a una instrucción concreta. No reenviar la operación rechazada ni cambiar su presentación o canal para evitar controles. Solicitar diagnóstico a soporte OpenAI con mensaje literal, fecha/intervalo UTC, conversación e identificadores de los jobs contiguos; sin credenciales ni datos de otros proyectos. La nueva ventana DBA y autorización aplicable siguen siendo precondiciones independientes. R5 resuelve otro riesgo; no desbloquea por sí mismo la llamada de delta.
 
 Solo lectura de metadatos históricos y documentación; actualización exclusivamente documental en Draft #95. Sin nueva llamada mutante, prueba operativa, SQL, credenciales, despliegue, modificaciones al VPS o Fleetia. NO-GO operativo.
+
+
+## S56-08 — Investigación del canal y compatibilidad real de R5 con RESTAURANTE (30-11-2026)
+
+El propietario descarta depender del soporte de OpenAI como vía de resolución del proyecto. Se conserva S56-07 como acta histórica, pero no se deja el avance independiente sujeto a esa consulta. No se repite ni se redirige la operación de delta rechazada por controles de seguridad.
+
+**Canal Gateway:** la sonda inocua S56 posterior a S56-07 ejecutó únicamente printf de un marcador sin sudo, secretos, SQL ni acceso a archivos del VPS, job job_01M8Q2TB4000GBDECG8Y72FQFN SUCCESS/exit 0. No acredita la admisión de una operación DBA. R4 identifica el rechazo previo a obtener un job, atribuido a OpenAI en el acta; no se dispone de respuesta original estructurada ni código de rechazo. Gateway documenta una capa propia de clasificación previa de comandos ([documentación](https://trygateway.sh/docs/gateway-classifier)). No se demuestra cuál regla se activó, ni un fallo de PostgreSQL, TLS, credenciales o script. La sonda no habilita a reproducir la llamada rechazada ni a cambiar de canal para eludirla.
+
+**Hallazgo independiente R5:** consulta de solo lectura y exclusivamente de configuración pública de sesión mediante el conector del proyecto RESTAURANTE, sin acceder a valores de credenciales, logs históricos ni registros de usuarios. PostgreSQL 17.11 devuelve:
+
+| Parámetro | Observado | Exigencia guard R5 |
+| --- | --- | --- |
+| log_destination | csvlog (configuration file, sighup) | stderr exacto |
+| log_error_verbosity | default (default, superuser) | terse |
+| log_parameter_max_length | -1 (default, superuser) | 0 |
+| auto_explain.log_min_duration | 10000 (configuration file, superuser) | -1 o ajuste ausente |
+| log_statement | ddl | ddl/mod/all |
+| log_min_messages | warning | warning/error |
+| log_parameter_max_length_on_error | 0 | 0 |
+| debug_print_parse/rewritten/plan | off/off/off | off/off/off |
+| pgaudit.log | none | none |
+| pg_stat_statements.track | top | none/top |
+
+La consulta no acredita identidad/verify-full ni ajustes efectivos de la sesión DBA directa. No se ejecutó el guard contra la base real. La discrepancia de log_destination es especialmente significativa por su contexto sighup, no ajustable por sesión ordinaria. En el SHA R5 51841a4079788304eadb89d29ccc3a5e46f20a70, [guard del constructor](https://github.com/jdlc86/CartaViva/blob/51841a4079788304eadb89d29ccc3a5e46f20a70/scripts/ops/sabora-s55-h1-runtime-provision.mjs#L120-L137) rechaza expresamente estos cuatro valores con sabora_h1_provision_log_policy_denied antes de transmitir parámetros de provisión, si se reproducen en la conexión operativa. El laboratorio R5 PASS no acredita compatibilidad de Supabase alojado. No declarar R5 listo para provisión real.
+
+[Configuración admitida Supabase](https://supabase.com/docs/guides/database/custom-postgres-config) no enumera log_destination entre los ajustes documentados de CLI/rol; no se acredita un mecanismo soportado para cambiarlo. [PostgreSQL 17 logging](https://www.postgresql.org/docs/17/runtime-config-logging.html) incluye contexto, consulta interna y detalle en CSV. [Guía Supabase de credenciales y logs](https://supabase.com/kb/troubleshooting/provisioning-credentials-without-log-exposure) advierte sobre redacción insuficiente en fallos; [Log Drains](https://supabase.com/docs/guides/observability/log-drains) implica verificar destinos externos y accesos. El índice changelog.md no fue recuperable; no se infiere ausencia de cambios.
+
+**Siguiente trabajo resoluble independiente (propuesta, no aprobación):** revisar en el Draft #95 la compatibilidad de R5 con el perfil alojado observado, reproducirlo en PG17 desechable con datos sintéticos, incluyendo CSV, parámetros, consultas internas, errores, rollback, pérdida de confirmación y auditoría. Evaluar primero si existe una adaptación mínima que preserve las garantías de custodia y la auditoría; no limitarse a aceptar csvlog en el guard ni relajar logging global. Si no se acredita solución, STOP de provisión. Mantener el rechazo de la llamada de delta como incidente de admisión separado; no diseñar un mecanismo para sortearlo. No nuevas infraestructuras ni PRs; revisar compatibilidad de recibos en el mismo bloque si procede. La prueba de laboratorio no sustituirá la evidencia efectiva de la sesión DBA y política del proveedor. NO-GO operativo.
+
+Sin cambio de código, configuración, credenciales, base operativa (solo SELECT de metadatos de configuración), VPS, main ni Fleetia. No auditoría independiente ni nueva prueba PG17 en este corte; la sonda histórica y los resultados de CI se registran con su alcance exacto.
