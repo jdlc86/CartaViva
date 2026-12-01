@@ -378,22 +378,71 @@ echo 'sabora_s51_nonsuperuser_atomic_ledger_verified'
 # records its own delta row. The original 103-row ledger remains untouched.
 delta_sql="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.sql"
 delta_log="$RUNNER_TEMP/sabora-h1-delta-$GITHUB_RUN_ID-$.log"
+delta_result="$RUNNER_TEMP/sabora-h1-delta-result-$GITHUB_RUN_ID-$.json"
+# The historical stage fixture names all 23 LOGINs independently of pg_roles.
+node --input-type=module -e '
+ import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
+ for(const name of fixtureCv005Admission().logins.filter(n=>n!=="sabora_ci_s51_staff_login"))
+  console.log("CREATE ROLE "+name+" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;");
+' > "$delta_sql"
+docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" < "$delta_sql"
+node --input-type=module -e '
+ import {buildH1DeltaSql} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+ import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
+ process.stdout.write(buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()}));
+' > "$delta_sql"
+fixture_roles(){
+ docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$database" -c "$1" >/dev/null
+}
+initial_cv005_negative(){
+ local setup="$1" cleanup_sql="$2" marker="$3"
+ fixture_roles "$setup"
+ if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
+  < "$delta_sql" > "$delta_log" 2>&1; then
+  echo 'sabora_h1_delta_cv005_initial_negative_not_denied' >&2; exit 1
+ fi
+ grep -Fq "$marker" "$delta_log"
+ fixture_roles "$cleanup_sql"
+ [[ "$(docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" -c \
+  "SELECT to_regclass('sabora_migration_meta.applied_h1_delta') IS NULL
+   AND (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103")" == t ]]
+}
+initial_cv005_negative 'ALTER ROLE sabora_ci_s51_slot_1 NOLOGIN' 'ALTER ROLE sabora_ci_s51_slot_1 LOGIN' \
+ sabora_h1_delta_login_inventory_mismatch
+initial_cv005_negative 'CREATE ROLE sabora_ci_unlisted LOGIN NOINHERIT' 'DROP ROLE sabora_ci_unlisted' \
+ sabora_h1_delta_login_inventory_mismatch
+initial_cv005_negative 'ALTER ROLE sabora_ci_s51_slot_1 RENAME TO sabora_ci_unlisted' \
+ 'ALTER ROLE sabora_ci_unlisted RENAME TO sabora_ci_s51_slot_1' sabora_h1_delta_login_inventory_mismatch
+initial_cv005_negative 'ALTER ROLE sabora_h6_fn_owner LOGIN' 'ALTER ROLE sabora_h6_fn_owner NOLOGIN' \
+ sabora_h1_delta_unsafe_role_attributes
+initial_cv005_negative \
+ "CREATE ROLE cv005_ci_alt_grantor SUPERUSER;
+  GRANT sabora_h6_fn_owner TO cv005_ci_alt_grantor WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;
+  SET ROLE cv005_ci_alt_grantor;
+  GRANT sabora_h6_fn_owner TO $operator WITH ADMIN TRUE, SET FALSE, INHERIT FALSE GRANTED BY cv005_ci_alt_grantor" \
+ "SET ROLE cv005_ci_alt_grantor; REVOKE sabora_h6_fn_owner FROM $operator GRANTED BY cv005_ci_alt_grantor;
+  RESET ROLE; REVOKE sabora_h6_fn_owner FROM cv005_ci_alt_grantor;
+  DROP ROLE cv005_ci_alt_grantor" sabora_h1_delta_unsafe_membership
+echo 'sabora_h1_delta_cv005_exact_inventory_and_grantor_verified'
 # Security regression in the same disposable DBA fixture: introduce a residual
 # privilege or change an existing synthetic LOGIN inside the first transaction.
 # The shared guard must stop BEFORE COMMIT, including the corresponding ledger.
 # No source migration file is modified by these negative cases.
-for scenario in residual_create login_change; do
+for scenario in residual_create login_change login_replaced; do
  node --input-type=module -e '
   import {buildH1DeltaSql,H1_DELTA_CV005_SQL} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+  import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
   const fixtures={
    residual_create:"GRANT CREATE ON SCHEMA sabora TO sabora_h6_fn_owner;",
-   login_change:"ALTER ROLE sabora_ci_s51_staff_login NOLOGIN;"
+   login_change:"ALTER ROLE sabora_ci_s51_staff_login NOLOGIN;",
+   login_replaced:"DROP ROLE sabora_ci_s51_slot_1; CREATE ROLE sabora_ci_s51_slot_1 LOGIN NOINHERIT;"
   };
   const mutation=fixtures[process.argv[1]];
-  const sql=buildH1DeltaSql(process.cwd());
-  const anchor=H1_DELTA_CV005_SQL+"INSERT INTO sabora_migration_meta.applied_h1_delta(ordinal,name,sha256) VALUES (1,";
-  if(!mutation||sql.split(anchor).length!==2)throw Error("delta_fixture_boundary_missing");
-  process.stdout.write(sql.replace(anchor,()=>mutation+"\n"+anchor));
+  const sql=buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()});
+  const commit=sql.indexOf("\nCOMMIT;");
+  const guard=sql.lastIndexOf(H1_DELTA_CV005_SQL,commit);
+  if(!mutation||commit===-1||guard<=sql.indexOf(H1_DELTA_CV005_SQL))throw Error("delta_fixture_boundary_missing");
+  process.stdout.write(sql.slice(0,guard)+mutation+"\n"+sql.slice(guard));
  ' "$scenario" > "$delta_sql"
  if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
   < "$delta_sql" > "$delta_log" 2>&1; then
@@ -401,7 +450,7 @@ for scenario in residual_create login_change; do
  fi
  case "$scenario" in
   residual_create) grep -Fq 'sabora_h1_delta_residual_schema_create' "$delta_log";;
-  login_change) grep -Fq 'sabora_h1_delta_login_set_changed' "$delta_log";;
+  login_change|login_replaced) grep -Fq 'sabora_h1_delta_login_set_changed' "$delta_log";;
  esac
  [[ "$(docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" -c \
   "SELECT to_regclass('sabora_migration_meta.applied_h1_delta') IS NULL
@@ -410,14 +459,23 @@ for scenario in residual_create login_change; do
    AND (SELECT rolcanlogin FROM pg_roles WHERE rolname='sabora_ci_s51_staff_login')")" == t ]]
 done
 echo 'sabora_h1_delta_cv005_precommit_rollback_verified'
-node scripts/ops/sabora-s55-h1-delta.mjs > "$delta_sql"
+node --input-type=module -e '
+ import {buildH1DeltaSql} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+ import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
+ process.stdout.write(buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()}));
+' > "$delta_sql"
 docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
  < "$delta_sql" > "$delta_log"
 node --input-type=module -e '
- import {readFileSync} from "node:fs";
- import {verifyAppliedH1DeltaLedger} from "./scripts/ops/sabora-s55-h1-delta.mjs";
- process.stdout.write("sabora_h1_delta_ledger_sha256:"+verifyAppliedH1DeltaLedger(readFileSync(process.argv[1],"utf8")).appliedLedgerSha256+"\n");
-' "$delta_log"
+ import {readFileSync,writeFileSync} from "node:fs";
+ import {makeH1DeltaResult} from "./scripts/ops/sabora-s55-h1-delta.mjs";
+ import {fixtureDatabase,fixtureGenesis,fixtureSha} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
+ const receipt=makeH1DeltaResult(readFileSync(process.argv[1],"utf8"),{
+  sha:fixtureSha,expected:fixtureDatabase,genesis:fixtureGenesis
+ });
+ writeFileSync(process.argv[2],receipt,{flag:"wx",mode:0o600});
+ process.stdout.write("sabora_h1_delta_ledger_sha256:"+JSON.parse(receipt).appliedLedgerSha256+"\n");
+' "$delta_log" "$delta_result"
 grep -Fxq 'sabora_s55_dispatch_delta_nonsuperuser_verified' "$delta_log"
 echo 'sabora_s55_dispatch_delta_nonsuperuser_verified'
 grep -Fxq 'sabora_s55_table_change_window_delta_nonsuperuser_verified' "$delta_log"
@@ -441,23 +499,27 @@ rm -f "$delta_sql" "$delta_log"
 echo 'sabora_h1_delta_replay_denied_genesis_preserved'
 # Same non-superuser DBA, same genesis and delta, not the superuser fixture.
 # The renderer only sees disposable in-memory credentials; never print SQL.
-SABORA_CI_H1_CONTAINER="$container" SABORA_CI_H1_DB="$database" SABORA_CI_H1_DBA="$operator" node --input-type=module - <<'JS'
+SABORA_CI_H1_CONTAINER="$container" SABORA_CI_H1_DB="$database" SABORA_CI_H1_DBA="$operator" \
+SABORA_CI_H1_DELTA_RESULT="$delta_result" node --input-type=module - <<'JS'
 import assert from 'node:assert/strict';
-import {createHmac,randomBytes} from 'node:crypto';
+import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {describeM2RuntimeSqlSlots} from './apps/api/src/m2-runtime-identity-inventory.mjs';
 import {preflightStaffRestrictedIdentity} from './apps/api/src/staff-durable-admin-identity-preflight.mjs';
 import {preflightStaffDirectoryIdentity} from './apps/api/src/staff-directory-identity-preflight.mjs';
 import {H1_RUNTIME_ROLES,prepareH1RuntimeMaterial,h1SqlSecretRefs,buildH1RuntimeProvisionPlan,
  renderH1RuntimeProvisionStdin} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
-import {executeH1ProvisionOnce} from './scripts/ops/sabora-s55-h1-runtime-private.mjs';
+import {executeH1ProvisionOnce,readH1PrivateStage,writeH1PrivateStage,readH1ReleaseEvidence,verifyH1ReleaseEvidence,verifyH1ProvisionResult}
+ from './scripts/ops/sabora-s55-h1-runtime-private.mjs';
+import {createInitialRootGrant,buildInitialRootGrantSql,readInitialRootGrantResult} from './scripts/ops/sabora-s55-root-bootstrap.mjs';
+import {H1_EVIDENCE_SOURCE_SHA} from './scripts/ops/sabora-s55-h1-cv005-admission.mjs';
+import {sha256} from './scripts/ops/sabora-release-protected-store.mjs';
+import {PROJECT_ID,writePrivateReceipt} from './scripts/ci/sabora-s46-dba-readonly.mjs';
+import {fixtureBaseInventory,fixtureTransition,fixtureSha} from './scripts/ci/sabora-s55-h1-r8-fixture.mjs';
 const {SABORA_CI_H1_CONTAINER:c,SABORA_CI_H1_DB:d,SABORA_CI_H1_DBA:dba}=process.env;
-const base={schema:'sabora-runtime-provision-inventory/v1',project:'sabora',genesisFictitiousOnly:true,keyId:'ci_base_key',
- validUntil:new Date(Date.now()+3600000).toISOString(),slots:describeM2RuntimeSqlSlots({ownership:true,communications:true,waiterCalls:true})
-  .map(({poolPath},i)=>({slot:poolPath,role:'sabora_ci_role_'+i,login:'sabora_ci_old_'+i,passwordRef:'sql_password_'+String(i).padStart(2,'0')}))};
+const base={...fixtureBaseInventory,validUntil:new Date(Date.now()+3600000).toISOString()};
 const material=prepareH1RuntimeMaterial(base,{
  rootUserId:'12345678-1234-4123-8123-123456789abc',resendFrom:'notifications@sabora-ci.net',
  resendPort:14444,googlePushPort:14445,applePushPort:14446,vapidSubject:'mailto:notifications@sabora-ci.net',
@@ -541,16 +603,54 @@ const execute=input=>{
 if(process.platform!=='win32'){
  const output=mkdtempSync(join(tmpdir(),'sabora-ci-h1-receipts-'));
  try{
-  const record={releaseSha:'b'.repeat(40),evidenceSourceSha:'a'.repeat(40)};
-  assert.throws(()=>executeH1ProvisionOnce({output,record,stdin:input,execute:script=>{
-   execute(script); // PostgreSQL commits, but the client loses the acknowledgement.
+  const stagePath=join(output,'h1-runtime-'+H1_EVIDENCE_SOURCE_SHA);
+  writeH1PrivateStage(stagePath,material,{sha:H1_EVIDENCE_SOURCE_SHA});
+  const stage=readH1PrivateStage(stagePath,H1_EVIDENCE_SOURCE_SHA);
+  const intent={schema:'sabora-root-auth-intent/v1',releaseSha:H1_EVIDENCE_SOURCE_SHA,
+   intentId:randomUUID(),emailSha256:sha256(material.secrets[inventory.staffIdentity.secrets.rootAuthEmail])};
+  const authBytes=JSON.stringify({...intent,schema:'sabora-root-auth-result/v1',projectId:PROJECT_ID,
+   subjectId:inventory.staffIdentity.rootUserId,emailConfirmedAt:new Date().toISOString()});
+  const prepared={...JSON.parse(authBytes),resultSha256:sha256(authBytes)};
+  writePrivateReceipt(join(output,'root-auth-intent-'+H1_EVIDENCE_SOURCE_SHA+'.json'),JSON.stringify(intent));
+  writePrivateReceipt(join(output,'root-auth-result-'+H1_EVIDENCE_SOURCE_SHA+'.json'),authBytes);
+  const deltaBytes=readFileSync(process.env.SABORA_CI_H1_DELTA_RESULT);
+  const {context,evidence}=fixtureTransition({stage,prepared,deltaBytes});
+  const approvals={SABORA_S55_APPROVED_PROVISION_BINDING_SHA256:evidence.approvedDigest,
+   SABORA_S55_APPROVED_RUNTIME_STAGE_SHA256:stage.stageSha256,
+   SABORA_S55_APPROVED_ROOT_AUTH_RESULT_SHA256:prepared.resultSha256,
+   SABORA_S55_APPROVED_DELTA_RESULT_SHA256:sha256(deltaBytes)};
+  writePrivateReceipt(join(output,'h1-provision-binding-'+fixtureSha+'.json'),evidence.bindingBytes);
+  assert.throws(()=>readH1ReleaseEvidence(output,fixtureSha,approvals),{code:'ENOENT'});
+  writePrivateReceipt(join(output,'sql-h1-delta-'+fixtureSha+'.json'),deltaBytes);
+  const readTransition=()=>verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureSha,approvals),context);
+  const transition=readTransition();
+  const record={...transition,startedAt:new Date().toISOString()};
+  const uncertain=mkdtempSync(join(output,'lost-'));
+  let actual;
+  assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record,stdin:input,execute:script=>{
+   actual=execute(script); // Exactly one PG17 provision. This consumer loses the acknowledgement.
    return {status:null,stdout:''};
   }}),/result_unknown_reconcile_no_retry/);
-  const receipt=JSON.parse(readFileSync(join(output,'h1-runtime-result-'+record.releaseSha+'.json'),'utf8'));
+  const receipt=JSON.parse(readFileSync(join(uncertain,'h1-runtime-result-'+fixtureSha+'.json'),'utf8'));
   assert.equal(receipt.status,'unknown-stop-reconcile');
   assert.equal(receipt.addedLogins,null);
-  assert.throws(()=>executeH1ProvisionOnce({output,record:{...record,releaseSha:'c'.repeat(40),
+  assert.throws(()=>verifyH1ProvisionResult(receipt,transition,'b'.repeat(64),'b'.repeat(64)),/root_grant_provision_mismatch/);
+  assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record:{...record,releaseSha:'c'.repeat(40),
    evidenceSourceSha:record.releaseSha},stdin:input,execute:()=>assert.fail('automatic replay')}),/previous_attempt/);
+  // Alternate observation of the same PostgreSQL result, with acknowledgement.
+  executeH1ProvisionOnce({output,record,stdin:input,execute:()=>actual});
+  const provisionBytes=readFileSync(join(output,'h1-runtime-result-'+fixtureSha+'.json'));
+  const rootTransition=readTransition();
+  verifyH1ProvisionResult(JSON.parse(provisionBytes),rootTransition,sha256(provisionBytes),sha256(provisionBytes));
+  // Remove only the staff row inserted for the earlier synthetic preflight.
+  sql(dba,"DELETE FROM sabora.staff_members WHERE user_id='a51a0000-0000-4000-8000-000000000001';");
+  const grant=createInitialRootGrant(rootTransition.rootSubjectId);
+  assert.equal(readInitialRootGrantResult(sql(dba,buildInitialRootGrantSql(grant))).phase,'enroll');
+  assert.equal(sql(dba,"SELECT expected_user_id::text FROM sabora.root_bootstrap_grants"),rootTransition.rootSubjectId);
+  const duplicate=run(dba,buildInitialRootGrantSql(createInitialRootGrant(rootTransition.rootSubjectId)));
+  assert.notEqual(duplicate.status,0);
+  assert.match(duplicate.stderr,/root_initial_issuance_conflict/);
+  console.log('sabora_h1_r8_final_delta_historical_stage_provision_root_verified');
  }finally{rmSync(output,{recursive:true,force:true});}
 }else execute(input);
 assert.equal(ledger(),initialLedger);
@@ -615,4 +715,5 @@ assert.equal(sql(dba,"SELECT count(*) FROM sabora.staff_lifecycle_signing_keys W
 assert.equal(sql(dba,"SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'h1_%';"),'2');
 console.log('sabora_h1_nine_runtime_logins_and_six_signers_nonsuperuser_verified');
 JS
+rm -f "$delta_result"
 echo "sabora_nonsuperuser_pg17_migration_chain_ok:$count"

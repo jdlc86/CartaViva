@@ -4,6 +4,8 @@ import {H1_DELTA_MANIFEST_SHA256,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,assertH1
  verifyH1DeltaResult} from '../scripts/ops/sabora-release-sql-delta.mjs';
 import {buildH1DeltaSql,verifyAppliedH1DeltaLedger,makeH1DeltaResult,assertH1DeltaApproval,hostedH1SessionGuard} from '../scripts/ops/sabora-s55-h1-delta.mjs';
 import {sha256} from '../scripts/ops/sabora-release-protected-store.mjs';
+import {verifyH1Cv005Admission} from '../scripts/ops/sabora-s55-h1-cv005-admission.mjs';
+import {fixtureCv005Admission,fixtureCv005Files} from '../scripts/ci/sabora-s55-h1-r8-fixture.mjs';
 const release='a'.repeat(40),expected={databaseIdentitySha256:'b'.repeat(64),databaseTlsIdentitySha256:'c'.repeat(64)};
 const genesis={sqlResultSha256:'d'.repeat(64),appliedLedgerSha256:'e'.repeat(64),completedAt:'2026-11-24T00:00:00.000Z'};
 const result={schema:'sabora-h1-delta-result/v1',repository:'jdlc86/CartaViva',projectId:'byhvmumqivmunkmomhup',
@@ -15,10 +17,25 @@ const result={schema:'sabora-h1-delta-result/v1',repository:'jdlc86/CartaViva',p
 const verify=(value)=>{const bytes=Buffer.from(JSON.stringify(value));return verifyH1DeltaResult(bytes,{
  sha:release,expected,genesis,now:Date.parse('2026-11-29T00:00:00Z'),binding:{manifestSha256:H1_DELTA_MANIFEST_SHA256,resultSha256:sha256(bytes)}});};
 test('H1 delta pins the reviewed SQL, ordered ledger and original genesis',()=>{
- const sql=buildH1DeltaSql(process.cwd());
+ assert.throws(()=>buildH1DeltaSql(process.cwd()),/cv005_admission_evidence_required/);
+ const sql=buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()});
  assert.equal([...sql.matchAll(/^COMMIT;$/gm)].length,15);
+ assert.equal([...sql.matchAll(/DO \$s55_cv005\$/g)].length,31);
  assert.equal(verifyAppliedH1DeltaLedger('sabora_h1_delta_ledger:'+JSON.stringify(H1_DELTA_LEDGER)+'\nsabora_h1_delta_catalog_ledger_verified\n').appliedLedgerSha256,H1_DELTA_LEDGER_SHA256);
  assert.throws(()=>verifyAppliedH1DeltaLedger('sabora_h1_delta_ledger:[]\nsabora_h1_delta_catalog_ledger_verified\n'),/ledger_mismatch/);
+});
+test('CV005 admission pins the historical inventory, stage and bootstrap identity to the final release',()=>{
+ const files=fixtureCv005Files();
+ assert.equal(verifyH1Cv005Admission(files).logins.length,23);
+ for(const patch of [
+  {approvedDigest:undefined},{inventory:'{}'},{stageReceipt:'{}'},{stageInventory:'{}'},
+  {sha:'b'.repeat(40)},{expected:{...files.expected,databaseIdentitySha256:'1'.repeat(64)}}
+ ])assert.throws(()=>verifyH1Cv005Admission({...files,...patch}),/cv005_admission_evidence_required/);
+ const record=JSON.parse(files.approval);
+ for(const bootstrapGrantor of [{oid:40000,name:'postgres'},{oid:10},{oid:10,name:'*'}]){
+  const approval=JSON.stringify({...record,bootstrapGrantor});
+  assert.throws(()=>verifyH1Cv005Admission({...files,approval,approvedDigest:sha256(approval)}),/cv005_admission_evidence_required/);
+ }
 });
 test('V2 refuses enabled H1 capabilities without a pinned delta and rejects partial or unrelated receipts',()=>{
  for(const feature of ['staffIdentity','floorPush','tableChangeWindow','groupedDispatchWithoutStripe'])
