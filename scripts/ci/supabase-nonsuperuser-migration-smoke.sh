@@ -17,6 +17,7 @@ database="sabora_ci_migration_compat"
 cleanup(){ docker rm -f -v "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker run -d --name "$container" --network none \
+  --label io.sabora.ci.pg17-migration=disposable \
   -e POSTGRES_PASSWORD=sabora_ci_disposable_only \
   -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17-alpine \
   -c shared_preload_libraries=pg_stat_statements >/dev/null
@@ -65,6 +66,7 @@ if [[ "$role_check" != 'expected|f|t|t|t' ]]; then
   exit 1
 fi
 echo 'sabora_nonsuperuser_role_preflight_ok'
+node scripts/ci/sabora-migration-transaction-pg17-lab.mjs "$container"
 
 # The read-only first-install gate must accept the exact Option A fixture, reject
 # a runtime identity, and notice even a ledger-only partial installation.

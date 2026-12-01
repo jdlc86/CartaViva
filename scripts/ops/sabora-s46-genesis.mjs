@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {buildMigrationManifest} from '../ci/migration-manifest.mjs';
 import {buildReviewedMigrationSql,CV005_CHECK_SQL} from '../ci/sabora-s46-atomic-migration.mjs';
+import {matchesMigrationLedger,migrationSessionLockGuard} from '../ci/sabora-migration-transaction.mjs';
 import {assertSaboraExecutor,canonical,checkSnapshot,manifestReceipt,validateTransport,loadPrivateFile,writePrivateReceipt,PROJECT_ID,REPO,readReviewedSql,runReviewedGit} from '../ci/sabora-s46-dba-readonly.mjs';
 const stop=reason=>{throw Error('sabora_genesis_stop:'+reason);};
 const sha256=value=>createHash('sha256').update(value).digest('hex');
@@ -18,7 +19,7 @@ export function buildGenesisSql(root,snapshot,{manifest=buildMigrationManifest(r
  const guard=[
   'DO $s51_genesis$ DECLARE live jsonb; expected jsonb := '+jsonSql(snapshot)+';',
   'BEGIN',
-  " IF NOT pg_catalog.pg_try_advisory_lock(513046,1) THEN RAISE EXCEPTION 'sabora_genesis_concurrent'; END IF;",
+  ' '+migrationSessionLockGuard('sabora_genesis_concurrent'),
   " IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=session_user::text AND rolcanlogin AND rolcreaterole AND rolbypassrls AND NOT rolsuper) OR current_user<>session_user THEN RAISE EXCEPTION 'sabora_genesis_dba_denied'; END IF;",
   ' SELECT ('+select[1]+')::jsonb INTO live;',
   " IF live IS NULL OR (live-'observed_at') IS DISTINCT FROM (expected-'observed_at') OR abs(extract(epoch FROM clock_timestamp()-(expected->>'observed_at')::timestamptz))>600 THEN RAISE EXCEPTION 'sabora_genesis_catalog_drift'; END IF;",
@@ -48,7 +49,7 @@ export function verifyAppliedGenesisLedger(stdout,entries){
   stop('applied_ledger_missing');
  let rows;try{rows=JSON.parse(reported[0].slice(prefix.length));}catch{stop('applied_ledger_invalid');}
  const expected=entries.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
- if(canonical(rows)!==canonical(expected))stop('applied_ledger_mismatch');
+ if(!matchesMigrationLedger(rows,expected))stop('applied_ledger_mismatch');
  return sha256(canonical(rows));
 }
 export function assertSqlApproval(env,manifest,catalogSha256){

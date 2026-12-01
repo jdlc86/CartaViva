@@ -188,3 +188,7 @@ Gateway queda reservado a diagnóstico no crítico. Issue del propietario y disp
 | Repetición manual del plan SQL y comparación separada de filas del delta | El plan del SHA se registra en CI. El ejecutor comparte el cotejo exacto de filas con el verificador de recibos. Se mantienen los 103+15 SQL, manifiestos, ledgers y guardas por COMMIT. | Un ledger completo sin recibo original exige conciliación. R4 requiere admisión legítima bajo §8, TLS directo/pin, credencial efímera, exclusión DDL y CV005 con 23 LOGIN y 22 capacidades. |
 
 La propuesta no concede permisos operativos. Permanecen pendientes el canal DBA R4, la custodia efectiva §11 con R6 NOT RUN, la instalación y la verificación alojada. AP-01..09 y la aceptación se mantienen posteriores al primer arranque ficticio. La recuperación ordinaria, segundo release y uso real conservan STOP hasta su evidencia y decisión aplicables.
+
+## 14. Propuesta S60 — contrato general de migraciones
+
+El [contrato candidato S60](SABORA_SAFE_MIGRATIONS_S60_CANDIDATE.md) propone sustituir condiciones de implementación de §§7–8 mediante una futura decisión explícita. Conserva CV005, §§9–12.1, la separación entre autorización SQL y release, y el historial de R4. La implementación actual de S60 se limita al núcleo puro y a pruebas desechables. La norma vigente y la admisión del proveedor siguen rigiendo cualquier operación material. El contrato de release de §13 permanece separado.
