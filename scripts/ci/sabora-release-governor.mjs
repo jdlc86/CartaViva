@@ -1,5 +1,4 @@
 import {createHash,createPublicKey,verify as verifySignature} from 'node:crypto';
-import {appendFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -129,16 +128,6 @@ if(self){
    if(!OPS.includes(operation))reject('main_protection_operation_invalid');
    await verifyProtectedMain(process.env.GITHUB_TOKEN,process.env.GITHUB_SHA);
    process.stdout.write('sabora_release_main_protected:'+process.env.GITHUB_SHA+'\\n');
-  }else if(mode==='authorize'){
-   const env=process.env;
-   if(env.SABORA_RELEASE_AGENT_READY!=='explicitly-provisioned')reject('host_agent_not_provisioned');
-   const raw=Buffer.from(env.SABORA_APPROVAL_JSON_B64||'','base64').toString('utf8');
-   const pub=Buffer.from(env.SABORA_APPROVER_PUBLIC_KEY_B64||'','base64').toString('utf8');
-   const result=verifyReleaseAuthorization(raw,env.SABORA_APPROVAL_SIG_B64,pub,{operation,sha});
-   if(!env.GITHUB_OUTPUT)reject('github_output_missing');
-   appendFileSync(env.GITHUB_OUTPUT,'authorization_id='+result.authorizationId+'\n'+
-    'authorization_sha256='+result.authorizationSha256+'\n');
-   process.stdout.write('sabora_release_authorization_verified\n');
   }else reject('invalid_cli_mode');
  }catch(error){
   process.stderr.write(String(error?.message||error).replace(/[^a-zA-Z0-9:_-]/g,'_')+'\n');

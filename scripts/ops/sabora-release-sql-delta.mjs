@@ -23,6 +23,11 @@ export const H1_DELTA_MANIFEST_SHA256=sha256(stableStringify(H1_DELTA_ENTRIES));
 export const H1_DELTA_LEDGER=Object.freeze(H1_DELTA_ENTRIES.map(({ordinal,name,sha256})=>
  Object.freeze({ordinal,name,sha256,application_count:1})));
 export const H1_DELTA_LEDGER_SHA256=sha256(stableStringify(H1_DELTA_LEDGER));
+export function matchesH1DeltaLedger(rows,{allowPrefix=false}={}){
+ return Array.isArray(rows)&&rows.length<=H1_DELTA_LEDGER.length&&
+  (allowPrefix||rows.length===H1_DELTA_LEDGER.length)&&
+  stableStringify(rows)===stableStringify(H1_DELTA_LEDGER.slice(0,rows.length));
+}
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 const releaseSha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
 const when=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString()===v;
@@ -62,7 +67,7 @@ export function verifyH1DeltaResult(bytes,{sha,expected,genesis,binding,now=Date
   value.genesisLedgerSha256!==genesis.appliedLedgerSha256||
   value.manifestSha256!==H1_DELTA_MANIFEST_SHA256||
   value.appliedLedgerSha256!==H1_DELTA_LEDGER_SHA256||
-  stableStringify(value.ledger)!==stableStringify(H1_DELTA_LEDGER)||
+  !matchesH1DeltaLedger(value.ledger)||
   !when(value.completedAt)||Date.parse(value.completedAt)>now||
   Date.parse(value.completedAt)<Date.parse(genesis.completedAt))
   stop('v2_h1_delta_result_scope');

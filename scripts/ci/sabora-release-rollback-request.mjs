@@ -1,6 +1,5 @@
-// Small signed rollback request. No image transfer or GitHub artifact needed.
+// Library for the retained rollback wire and the historical laboratory.
 // The host must use a previously verified, retained Sabora-only release.
-import {fileURLToPath} from 'node:url';
 import {parseForcedReleaseCommand,verifyHostEnvelope} from '../ops/sabora-release-host-agent.mjs';
 import {planSaboraRollback} from '../ops/sabora-release-rollback-plan.mjs';
 import {verifyHostRunEnvelopeV2,parseForcedReleaseCommandV2} from '../ops/sabora-release-host-authorization-v2.mjs';
@@ -52,17 +51,4 @@ export async function verifyRollbackEnvelope(source,{command,publicKey,history,o
  }
  const plan=planSaboraRollback({authorization:receipt,history,observed});
  return {receipt,plan};
-}
-const self=process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1];
-if(self){
- try{
-  if(process.argv.length!==2)stop('no_cli_args_allowed');
-  process.stdout.write(process.env.SABORA_RELEASE_AUTHORIZATION_B64?
-   renderRollbackEnvelope({approvalB64:process.env.SABORA_RELEASE_AUTHORIZATION_B64}):
-   renderRollbackEnvelope({approvalB64:process.env.SABORA_APPROVAL_JSON_B64,
-    signatureB64:process.env.SABORA_APPROVAL_SIG_B64}));
- }catch(error){
-  process.stderr.write(String(error?.message||error).replace(/[^a-zA-Z0-9:_-]/g,'_')+'\n');
-  process.exitCode=1;
- }
 }

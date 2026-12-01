@@ -445,7 +445,7 @@
         "Ejecutar AP-01 a AP-09 y Resend en el primer despliegue ficticio autorizado",
         "Obtener la aceptación del propietario"
       ],
-      "note": "R3 añade la preparación de Auth vacío, la emisión DBA de la concesión y la primera passkey de ROOT desde Gestión. El ensayo utiliza PostgreSQL 17, la PWA publicada en Chromium y un proveedor Auth simulado. Los requisitos de recuperación de R2 y la aceptación operativa de identidad conservan sus pendientes. Véase SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md."
+      "note": "R3 añade la preparación de Auth vacío, la emisión DBA de la concesión y la primera passkey de ROOT desde Gestión. El ensayo utiliza PostgreSQL 17, la PWA publicada en Chromium y un proveedor Auth simulado. Los requisitos de recuperación de R2 y la aceptación operativa de identidad conservan sus pendientes. S59 precisa que AP-01 a AP-09 y la aceptación alojada se realizan sobre el primer arranque ficticio, según V2 §10 y el runbook SABORA_S58_RELEASE_V2_RUNBOOK.md. Véase SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md."
     }
   ]
 }

@@ -1,5 +1,7 @@
 # S43 — provisioning/operación/recuperación candidata del controlador
 
+> [Runbook único V2, candidato S58](SABORA_S58_RELEASE_V2_RUNBOOK.md). Las referencias históricas a Gateway como parte del aprovisionamiento y a los firmantes V1 se conservan como antecedentes.
+
 > **S50 — transición normativa al despliegue V2 (PR #85 Draft):** la secuencia obligatoria candidata es [metodología única V2, sección 7](../architecture/SABORA_SIMPLIFIED_DEPLOYMENT_V2.md#7-metodología-operativa-única-v2--de-decisión-a-primer-despliegue). **Código y verificador V2 existen en rama, pero NO hay instalador V2 operativo, validación host real, fusión ni instalación VPS.** Los once pasos y los firmantes V1 conservados abajo son **historia técnica, NO lista de pasos que deba ejecutar el propietario**. No fabricar `installation.json` ni adaptar V1 mediante bypass. Permanecen SSH único, rutas root-owned, Compose cerrado, aislamiento, ledger y autorización física separada del propietario.
 
 **NO EJECUTADO. NO-GO operativo.** Este procedimiento requiere autorización posterior y revisión independiente del código final. No es un script de instalación automática. Mantiene íntegros el gate de autorización, release V1, CV005 DBA y runbook S40. [Diseño/amenazas/layout](../architecture/SABORA_S43_RELEASE_CONTROLLER_CANDIDATE_2026-11-19.md).

@@ -165,11 +165,9 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$SABORA_RELEASE_AGENT_READY" = explicitly-provisioned-v2
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          git fetch --no-tags origin main
-          test "$GITHUB_SHA" = "$(git rev-parse origin/main)"
           node scripts/ci/sabora-release-governor.mjs check-ci "$RELEASE_OPERATION" "$RELEASE_SHA"
-          # Environment access alone is not sufficient while main is unprotected.
-          # Recheck AFTER approval, just before minting the unsigned V2 receipt.
+          # Check both current head and protection in one live API read, after
+          # the Environment and immediately before issuing the V2 receipt.
           node scripts/ci/sabora-release-governor.mjs check-main "$RELEASE_OPERATION" "$RELEASE_SHA"
           if [[ "$RELEASE_OPERATION" == deploy ]]; then
             node scripts/ci/sabora-release-authorization-v2.mjs create "$RUNNER_TEMP/sabora-release-package/manifest.json"
@@ -200,13 +198,24 @@ jobs:
           ssh-keygen -F 146.59.145.64 -f "$known" > /dev/null
           # Server side must use one Sabora-only forced command. No generic
           # SSH shell, global sudo, SCP, SFTP, networking or Docker admin.
-          {
-            if [[ "$RELEASE_OPERATION" == deploy ]]; then
-              node scripts/ci/sabora-release-transport.mjs "$RUNNER_TEMP/sabora-release-package"
-            else
-              node scripts/ci/sabora-release-rollback-request.mjs
-            fi
-          } | ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes \
+          args=(send "$RELEASE_OPERATION")
+          if [[ "$RELEASE_OPERATION" == deploy ]]; then
+            args+=("$RUNNER_TEMP/sabora-release-package")
+          fi
+          receipt="$RUNNER_TEMP/sabora-release-result.json"
+          if ! node scripts/ci/sabora-release-transport.mjs "${args[@]}" | ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
+              -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no \
               -i "$key" -p 22 sabora-release@146.59.145.64 \
-              "sabora-release-v2 $RELEASE_OPERATION $RELEASE_SHA $AUTHORIZATION_ID $AUTHORIZATION_HASH $GITHUB_RUN_ID"
+              "sabora-release-v2 $RELEASE_OPERATION $RELEASE_SHA $AUTHORIZATION_ID $AUTHORIZATION_HASH $GITHUB_RUN_ID" > "$receipt"; then
+            echo "::error::Release transport failed. Reconcile this authorization against the protected host journal before another release."
+            exit 1
+          fi
+          node scripts/ci/sabora-release-transport.mjs verify-result "$RELEASE_OPERATION" "$receipt"
+      - name: Publish the verified controller result from this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: sabora-release-result
+          path: ${{ runner.temp }}/sabora-release-result.json
+          if-no-files-found: error
+          retention-days: 7
