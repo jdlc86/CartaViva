@@ -26,11 +26,28 @@ test('H1 delta pins the reviewed SQL, ordered ledger and original genesis',()=>{
 });
 test('CV005 admission pins the historical inventory, stage and bootstrap identity to the final release',()=>{
  const files=fixtureCv005Files();
- assert.equal(verifyH1Cv005Admission(files).logins.length,23);
+ const admission=verifyH1Cv005Admission(files);
+ assert.equal(admission.logins.length,23);
+ assert.equal(admission.capabilities.length,22);
+ assert.ok(!admission.capabilities.some(s=>s.login==='sabora_ci_s51_staff_login'||s.role.endsWith('_owner')));
+ assert.deepEqual(admission.capabilities.find(s=>s.login==='sabora_ci_s51_slot_1'),
+  {login:'sabora_ci_s51_slot_1',role:'sabora_customer_registration_runtime'});
+ assert.throws(()=>buildH1DeltaSql(process.cwd(),{admission:{...admission,capabilities:admission.capabilities.slice(1)}}),/cv005_admission_evidence_required/);
  for(const patch of [
   {approvedDigest:undefined},{inventory:'{}'},{stageReceipt:'{}'},{stageInventory:'{}'},
   {sha:'b'.repeat(40)},{expected:{...files.expected,databaseIdentitySha256:'1'.repeat(64)}}
  ])assert.throws(()=>verifyH1Cv005Admission({...files,...patch}),/cv005_admission_evidence_required/);
+ // Even a newly hashed inventory may not map a slot to another capability.
+ for(const role of ['sabora_catalog_reader','sabora_h6_fn_owner','sabora_staff_reader']){
+  const base=JSON.parse(files.inventory),extended=JSON.parse(files.stageInventory),receipt=JSON.parse(files.stageReceipt);
+  base.slots[1].role=role;extended.slots[1].role=role;
+  const inventory=JSON.stringify(base),stageInventory=JSON.stringify(extended);
+  receipt.inventorySha256=sha256(stageInventory);
+  const stageReceipt=JSON.stringify(receipt);
+  const approval=JSON.stringify({...JSON.parse(files.approval),originalInventorySha256:sha256(inventory),
+   stageSha256:sha256(stageReceipt),stageInventorySha256:sha256(stageInventory)});
+  assert.throws(()=>verifyH1Cv005Admission({...files,inventory,stageInventory,stageReceipt,approval,approvedDigest:sha256(approval)}),/cv005_admission_evidence_required/);
+ }
  const record=JSON.parse(files.approval);
  for(const bootstrapGrantor of [{oid:40000,name:'postgres'},{oid:10},{oid:10,name:'*'}]){
   const approval=JSON.stringify({...record,bootstrapGrantor});

@@ -68,17 +68,25 @@ const NOLOGIN_ROLES=[
  'sabora_staff_custody_fn_owner','sabora_staff_custody_reader_fn_owner','sabora_staff_enrollment_fn_owner',
  'sabora_staff_invitation_dispatch_fn_owner','sabora_floor_push_fn_owner'
 ];
-function loginAdmissionSql({logins,grantor}={}){
+function loginAdmissionSql({logins,grantor,capabilities}={}){
  if(!Array.isArray(logins)||logins.length!==23||new Set(logins).size!==23||
   logins.some(name=>typeof name!=='string'||!/^sabora_[a-z0-9_]{1,56}$/.test(name)||
    name.endsWith('_owner')||NOLOGIN_ROLES.includes(name))||
+  !Array.isArray(capabilities)||capabilities.length!==22||
+  new Set(capabilities.map(s=>s?.login)).size!==22||new Set(capabilities.map(s=>s?.role)).size!==22||
+  capabilities.some(s=>!s||Object.keys(s).sort().join(',')!=='login,role'||!logins.includes(s.login)||
+   !NOLOGIN_ROLES.includes(s.role)||s.role.endsWith('_owner')||s.role==='sabora_staff_reader')||
   grantor?.oid!==10||typeof grantor.name!=='string'||!/^[a-z][a-z0-9_]{0,62}$/.test(grantor.name))
   stop('cv005_admission_evidence_required');
  return `CREATE TEMP TABLE sabora_h1_cv005_policy ON COMMIT PRESERVE ROWS AS SELECT
- ${jsonSql(logins)} AS logins,${jsonSql(NOLOGIN_ROLES)} AS nologins,
+ ${jsonSql(logins)} AS logins,${jsonSql(NOLOGIN_ROLES)} AS nologins,${jsonSql(capabilities)} AS capabilities,
  ${grantor.oid}::oid AS grantor_oid,(${jsonSql(grantor.name)} #>> '{}') AS grantor_name;
 CREATE TEMP TABLE sabora_h1_existing_logins ON COMMIT PRESERVE ROWS AS
  SELECT oid,rolname FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin;
+CREATE TEMP TABLE sabora_h1_existing_capabilities ON COMMIT PRESERVE ROWS AS
+ SELECT r.oid,r.rolname FROM pg_catalog.pg_roles r
+ WHERE EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(${jsonSql(capabilities)}) AS e(edge)
+  WHERE e.edge->>'role'=r.rolname::text);
 `;
 }
 export const H1_DELTA_CV005_SQL=`DO $s55_cv005$ DECLARE policy record; BEGIN
@@ -110,7 +118,29 @@ export const H1_DELTA_CV005_SQL=`DO $s55_cv005$ DECLARE policy record; BEGIN
    AND NOT ((policy.nologins ? g.rolname::text OR policy.logins ? g.rolname::text)
     AND member.rolname=session_user::text AND grantor.oid=policy.grantor_oid
     AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option)
+    AND NOT (NOT g.rolcanlogin AND member.rolcanlogin AND grantor.rolname=session_user::text
+     AND NOT m.admin_option AND m.set_option AND NOT m.inherit_option
+     AND EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(policy.capabilities) AS e(edge)
+      WHERE e.edge->>'role'=g.rolname::text AND e.edge->>'login'=member.rolname::text))
  ) THEN RAISE EXCEPTION 'sabora_h1_delta_unsafe_membership'; END IF;
+ -- Requiring every authorized pair prevents silent loss of runtime access;
+ -- the preceding both-endpoint check rejects every additional edge.
+ IF EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(policy.capabilities) AS e(edge)
+  WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m
+   JOIN pg_catalog.pg_roles g ON g.oid=m.roleid
+   JOIN pg_catalog.pg_roles member ON member.oid=m.member
+   JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor
+   WHERE g.rolname::text=e.edge->>'role' AND member.rolname::text=e.edge->>'login'
+    AND NOT g.rolcanlogin AND member.rolcanlogin AND grantor.rolname=session_user::text
+    AND NOT m.admin_option AND m.set_option AND NOT m.inherit_option))
+ THEN RAISE EXCEPTION 'sabora_h1_delta_capability_membership_missing'; END IF;
+ IF (SELECT count(*) FROM pg_temp.sabora_h1_existing_capabilities)<>22 OR
+    (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(r.oid,r.rolname) ORDER BY r.oid)
+     FROM pg_catalog.pg_roles r WHERE EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(policy.capabilities) AS e(edge)
+      WHERE e.edge->>'role'=r.rolname::text)) IS DISTINCT FROM
+    (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname) ORDER BY oid)
+     FROM pg_temp.sabora_h1_existing_capabilities)
+ THEN RAISE EXCEPTION 'sabora_h1_delta_capability_identity_changed'; END IF;
  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_namespace n ON n.nspname='sabora'
   WHERE left(r.rolname,7)='sabora_' AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))
  THEN RAISE EXCEPTION 'sabora_h1_delta_residual_schema_create'; END IF;
@@ -136,7 +166,8 @@ function privateTableBoundary(ordinal){
    OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity OR EXISTS (
     SELECT 1 FROM pg_catalog.pg_roles r
     WHERE (r.rolname IN ('anon','authenticated','service_role') OR
-           (left(r.rolname,7)='sabora_' AND r.rolcanlogin))
+           (left(r.rolname,7)='sabora_' AND r.rolcanlogin) OR
+           EXISTS (SELECT 1 FROM pg_temp.sabora_h1_existing_capabilities cap WHERE cap.oid=r.oid))
      AND (pg_catalog.has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
        OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
    )

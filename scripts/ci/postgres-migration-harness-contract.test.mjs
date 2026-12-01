@@ -84,6 +84,7 @@ test('both PR and main pushes rerun the PG17 rehearsal on H1 inputs',()=>{
   assert.ok(paths);
   for(const entry of ['scripts/ops/sabora-s55-h1-*.mjs','scripts/ops/sabora-release-sql-*.mjs',
    'scripts/ops/sabora-s55-root-bootstrap.mjs','apps/api/src/m2-runtime-identity-inventory.mjs',
+   'apps/api/src/operational-activation-manifest.mjs',
    'docs/security/sql-candidates/**','tests/sabora-h1-runtime-private.test.mjs','tests/sabora-release-h1-delta.test.mjs'])
    assert.ok(paths.includes("'"+entry+"'"),event+' must include '+entry);
  }
