@@ -382,8 +382,11 @@ delta_result="$RUNNER_TEMP/sabora-h1-delta-result-$GITHUB_RUN_ID-$.json"
 # The historical stage fixture names all 23 LOGINs independently of pg_roles.
 node --input-type=module -e '
  import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
- for(const name of fixtureCv005Admission().logins.filter(n=>n!=="sabora_ci_s51_staff_login"))
+ const admission=fixtureCv005Admission();
+ for(const name of admission.logins.filter(n=>n!=="sabora_ci_s51_staff_login"))
   console.log("CREATE ROLE "+name+" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;");
+ for(const {role,login} of admission.capabilities)
+  console.log("GRANT "+role+" TO "+login+" WITH ADMIN FALSE, SET TRUE, INHERIT FALSE GRANTED BY CURRENT_USER;");
 ' > "$delta_sql"
 docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" < "$delta_sql"
 node --input-type=module -e '
@@ -423,19 +426,37 @@ initial_cv005_negative \
  "SET ROLE cv005_ci_alt_grantor; REVOKE sabora_h6_fn_owner FROM $operator GRANTED BY cv005_ci_alt_grantor;
   RESET ROLE; REVOKE sabora_h6_fn_owner FROM cv005_ci_alt_grantor;
   DROP ROLE cv005_ci_alt_grantor" sabora_h1_delta_unsafe_membership
+initial_cv005_negative \
+ "SET ROLE $operator; REVOKE sabora_customer_registration_runtime FROM sabora_ci_s51_slot_1 GRANTED BY CURRENT_USER" \
+ "SET ROLE $operator; GRANT sabora_customer_registration_runtime TO sabora_ci_s51_slot_1 WITH ADMIN FALSE, SET TRUE, INHERIT FALSE GRANTED BY CURRENT_USER" \
+ sabora_h1_delta_capability_membership_missing
+initial_cv005_negative \
+ "SET ROLE $operator; GRANT sabora_catalog_reader TO sabora_ci_s51_slot_1 WITH ADMIN FALSE, SET TRUE, INHERIT FALSE GRANTED BY CURRENT_USER" \
+ "SET ROLE $operator; REVOKE sabora_catalog_reader FROM sabora_ci_s51_slot_1 GRANTED BY CURRENT_USER" sabora_h1_delta_unsafe_membership
+initial_cv005_negative \
+ "SET ROLE $operator; GRANT sabora_catalog_reader TO sabora_ci_s51_staff_login WITH ADMIN FALSE, SET TRUE, INHERIT FALSE GRANTED BY CURRENT_USER" \
+ "SET ROLE $operator; REVOKE sabora_catalog_reader FROM sabora_ci_s51_staff_login GRANTED BY CURRENT_USER" sabora_h1_delta_unsafe_membership
+for flags in 'ADMIN TRUE, SET TRUE, INHERIT FALSE' 'ADMIN FALSE, SET FALSE, INHERIT FALSE' 'ADMIN FALSE, SET TRUE, INHERIT TRUE'; do
+ initial_cv005_negative \
+  "SET ROLE $operator; GRANT sabora_customer_registration_runtime TO sabora_ci_s51_slot_1 WITH $flags GRANTED BY CURRENT_USER" \
+  "SET ROLE $operator; GRANT sabora_customer_registration_runtime TO sabora_ci_s51_slot_1 WITH ADMIN FALSE, SET TRUE, INHERIT FALSE GRANTED BY CURRENT_USER" \
+  sabora_h1_delta_unsafe_membership
+done
 echo 'sabora_h1_delta_cv005_exact_inventory_and_grantor_verified'
+echo 'sabora_h1_delta_historical_capability_negatives_verified'
 # Security regression in the same disposable DBA fixture: introduce a residual
 # privilege or change an existing synthetic LOGIN inside the first transaction.
 # The shared guard must stop BEFORE COMMIT, including the corresponding ledger.
 # No source migration file is modified by these negative cases.
-for scenario in residual_create login_change login_replaced; do
+for scenario in residual_create login_change login_replaced membership_removed; do
  node --input-type=module -e '
   import {buildH1DeltaSql,H1_DELTA_CV005_SQL} from "./scripts/ops/sabora-s55-h1-delta.mjs";
   import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
   const fixtures={
    residual_create:"GRANT CREATE ON SCHEMA sabora TO sabora_h6_fn_owner;",
    login_change:"ALTER ROLE sabora_ci_s51_staff_login NOLOGIN;",
-   login_replaced:"DROP ROLE sabora_ci_s51_slot_1; CREATE ROLE sabora_ci_s51_slot_1 LOGIN NOINHERIT;"
+   login_replaced:"DROP ROLE sabora_ci_s51_slot_1; CREATE ROLE sabora_ci_s51_slot_1 LOGIN NOINHERIT;",
+   membership_removed:"REVOKE sabora_customer_registration_runtime FROM sabora_ci_s51_slot_1 GRANTED BY CURRENT_USER;"
   };
   const mutation=fixtures[process.argv[1]];
   const sql=buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()});
@@ -451,12 +472,14 @@ for scenario in residual_create login_change login_replaced; do
  case "$scenario" in
   residual_create) grep -Fq 'sabora_h1_delta_residual_schema_create' "$delta_log";;
   login_change|login_replaced) grep -Fq 'sabora_h1_delta_login_set_changed' "$delta_log";;
+  membership_removed) grep -Fq 'sabora_h1_delta_capability_membership_missing' "$delta_log";;
  esac
  [[ "$(docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" -c \
   "SELECT to_regclass('sabora_migration_meta.applied_h1_delta') IS NULL
    AND (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103
    AND NOT has_schema_privilege('sabora_h6_fn_owner','sabora','CREATE')
-   AND (SELECT rolcanlogin FROM pg_roles WHERE rolname='sabora_ci_s51_staff_login')")" == t ]]
+   AND (SELECT rolcanlogin FROM pg_roles WHERE rolname='sabora_ci_s51_staff_login')
+   AND pg_has_role('sabora_ci_s51_slot_1','sabora_customer_registration_runtime','SET')")" == t ]]
 done
 echo 'sabora_h1_delta_cv005_precommit_rollback_verified'
 node --input-type=module -e '
@@ -496,6 +519,9 @@ grep -F 'sabora_h1_delta_already_started' "$delta_log" >/dev/null
 rm -f "$delta_sql" "$delta_log"
 [[ "$(docker exec "$container" psql -X -Atq -U "$operator" -d "$database" -c \
  'SELECT (SELECT count(*) FROM sabora_migration_meta.applied_migrations)=103 AND (SELECT count(*) FROM sabora_migration_meta.applied_h1_delta)=15')" == t ]]
+[[ "$(docker exec "$container" psql -X -Atq -U "$operator" -d "$database" -c \
+ "SELECT count(*)=22 FROM pg_auth_members m JOIN pg_roles g ON g.oid=m.roleid JOIN pg_roles member ON member.oid=m.member JOIN pg_roles grantor ON grantor.oid=m.grantor WHERE left(member.rolname,7)='sabora_' AND member.rolcanlogin AND NOT g.rolcanlogin AND grantor.rolname=current_user AND NOT m.admin_option AND m.set_option AND NOT m.inherit_option")" == t ]]
+echo 'sabora_h1_delta_historical_22_capabilities_preserved'
 echo 'sabora_h1_delta_replay_denied_genesis_preserved'
 # Same non-superuser DBA, same genesis and delta, not the superuser fixture.
 # The renderer only sees disposable in-memory credentials; never print SQL.

@@ -1,5 +1,5 @@
 import {join} from 'node:path';
-import {describeM2RuntimeSqlSlots} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
+import {describeHistoricalS51SqlContract} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
 import {loadPrivateFile,PROJECT_ID,REPO} from '../ci/sabora-s46-dba-readonly.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
 import {exactKeys,sha256} from './sabora-release-protected-store.mjs';
@@ -11,7 +11,7 @@ const databaseRole=/^[a-z][a-z0-9_]{0,62}$/;
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 const digestOf=v=>typeof v==='string'?sha256(v):null;
 const parse=text=>{try{return JSON.parse(text);}catch{fail();}};
-const slots=describeM2RuntimeSqlSlots({ownership:true,communications:true,waiterCalls:true});
+const slots=describeHistoricalS51SqlContract();
 
 export function historicalH1Logins(inventory){
  const entries=inventory?.slots;
@@ -19,7 +19,7 @@ export function historicalH1Logins(inventory){
   inventory.genesisFictitiousOnly!==true||!Array.isArray(entries)||entries.length!==23||
   slots.length!==entries.length||
   entries.some(s=>!exactKeys(s,['slot','role','login','passwordRef'])||
-   !slots.some(slot=>slot.poolPath===s.slot)||!name.test(s.login??'')||!databaseRole.test(s.role??'')||
+   !slots.some(slot=>slot.poolPath===s.slot&&slot.capabilityRole===s.role)||!name.test(s.login??'')||!databaseRole.test(s.role??'')||
    !/^sql_password_(0[0-9]|1[0-9]|2[0-2])$/.test(s.passwordRef??''))||
   ['slot','login','passwordRef'].some(field=>new Set(entries.map(s=>s[field])).size!==23))fail();
  return entries.map(s=>s.login).sort();
@@ -47,7 +47,11 @@ export function verifyH1Cv005Admission({approval,approvedDigest,inventory,stageR
    genesisResultSha256:genesis.sqlResultSha256,originalInventorySha256:digestOf(inventory),
    stageSha256:digestOf(stageReceipt),stageInventorySha256:digestOf(stageInventory),bootstrapGrantor:grantor
   }))fail();
- return {logins,grantor};
+ // The historical staff reader has direct column privileges, not membership.
+ const capabilities=base.slots.filter(s=>s.slot!=='staff.pool').map(({login,role})=>({login,role}))
+  .sort((a,b)=>a.login<b.login?-1:a.login>b.login?1:0);
+ if(capabilities.length!==22||new Set(capabilities.map(s=>s.role)).size!==22)fail();
+ return {logins,grantor,capabilities};
 }
 
 export function readH1Cv005Admission({output,sha,expected,genesis},approvedDigest){
