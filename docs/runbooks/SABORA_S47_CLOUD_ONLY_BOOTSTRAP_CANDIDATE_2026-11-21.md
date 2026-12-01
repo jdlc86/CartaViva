@@ -1,5 +1,7 @@
 # S47 — bootstrap inicial mediante GitHub Actions + SSH sin ordenador doméstico (CANDIDATO)
 
+> Antecedente del staging histórico. El [recorrido único V2, candidato S58](SABORA_S58_RELEASE_V2_RUNBOOK.md) recoge por separado la verificación de instalación y mantenimiento y la propuesta de limitar Gateway a diagnóstico.
+
 **Fecha:** 21-11-2026. **Estado:** CÓDIGO CANDIDATO, NO FUSIONADO, NO EJECUTADO SOBRE VPS, NO AUTORIZA STAGING/INSTALACIÓN/DEPLOY. Este documento NO es normativa ni sustituye `docs/SABORA_AUTHORIZATION_GATE.md`, `docs/architecture/CARTAVIVA_PROJECT_BOUNDARY.md`, `docs/architecture/SABORA_GOVERNED_RELEASE_V1.md`, el contrato S43 ni las autorizaciones por operación. Fuente de verdad: normativa vigente de `main`. Un restaurante Sabora. Prohibido afectar Fleetia u otros recursos del VPS.
 
 ## Decisión del propietario y separación de confianza

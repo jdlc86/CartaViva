@@ -65,6 +65,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate isolated migration rehearsal contract
-        run: node --test scripts/ci/postgres-migration-harness-contract.test.mjs
+        run: |
+          node --test scripts/ci/postgres-migration-harness-contract.test.mjs
+          node scripts/ops/sabora-s55-h1-delta.mjs plan "$GITHUB_SHA"
       - name: Rehearse complete Sabora chain as non-superuser on disposable PG17
         run: bash scripts/ci/supabase-nonsuperuser-migration-smoke.sh

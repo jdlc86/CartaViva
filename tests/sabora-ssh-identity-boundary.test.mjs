@@ -19,6 +19,7 @@ test('Sabora SSH boundary rejects cross-project credentials, administrative SSH 
   ['admin SSH',s=>s.replace('sabora-release@146.59.145.64','ubuntu@146.59.145.64')],
   ['host pin disabled',s=>s.replace('StrictHostKeyChecking=yes','StrictHostKeyChecking=no')],
   ['host pin removed',s=>s.replace('UserKnownHostsFile="$known"','UserKnownHostsFile=/dev/null')],
+  ['global host key fallback',s=>s.replace('GlobalKnownHostsFile=/dev/null','GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts')],
   ['generic scp',s=>s.replace('set -euo pipefail\n          umask 077','set -euo pipefail\n          scp /tmp/file elsewhere\n          umask 077')],
   ['other repository',s=>s.replace("github.repository == 'jdlc86/CartaViva'","github.repository == 'example/other'")],
   ['not main',s=>s.replace("github.ref == 'refs/heads/main'","github.ref == 'refs/heads/dev'")],

@@ -107,10 +107,13 @@ test('release V2 requires owner Issue/manual authorization, exact SHA and forced
  assert.match(workflow,/sabora-release-artifact\.mjs/);
  assert.match(workflow,/actions\/download-artifact@v4/);
  assert.match(workflow,/sabora-release-transport\.mjs/);
- assert.match(workflow,/sabora-release-rollback-request\.mjs/);
+ assert.doesNotMatch(workflow,/sabora-release-rollback-request\.mjs/);
  assert.match(workflow,/if: inputs.operation == 'deploy'/);
  assert.match(workflow,/SABORA_RELEASE_AGENT_READY/);
  assert.match(workflow,/StrictHostKeyChecking=yes/);
+ assert.match(workflow,/GlobalKnownHostsFile=\/dev\/null/);
+ assert.match(workflow,/verify-result "\$RELEASE_OPERATION" "\$receipt"/);
+ assert.match(workflow,/name: sabora-release-result/);
  assert.doesNotMatch(workflow,/SABORA_APPROVAL_JSON_B64|SABORA_APPROVAL_SIG_B64/);
  assert.match(workflow,/SABORA_OWNER_VERIFIED/);
  const transport=readFileSync(new URL('../scripts/ci/sabora-release-transport.mjs',import.meta.url),'utf8');

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {H1_DELTA_MANIFEST_SHA256,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,assertH1DeltaSelection,
  verifyH1DeltaResult} from '../scripts/ops/sabora-release-sql-delta.mjs';
-import {buildH1DeltaSql,verifyAppliedH1DeltaLedger,makeH1DeltaResult,assertH1DeltaApproval,hostedH1SessionGuard} from '../scripts/ops/sabora-s55-h1-delta.mjs';
+import {buildH1DeltaSql,verifyAppliedH1DeltaLedger,makeH1DeltaResult,assertH1DeltaApproval,
+ hostedH1SessionGuard,reconcileH1DeltaLedger} from '../scripts/ops/sabora-s55-h1-delta.mjs';
+import {buildMigrationManifest} from '../scripts/ci/migration-manifest.mjs';
 import {sha256} from '../scripts/ops/sabora-release-protected-store.mjs';
 import {verifyH1Cv005Admission} from '../scripts/ops/sabora-s55-h1-cv005-admission.mjs';
 import {fixtureCv005Admission,fixtureCv005Files} from '../scripts/ci/sabora-s55-h1-r8-fixture.mjs';
@@ -16,6 +18,20 @@ const result={schema:'sabora-h1-delta-result/v1',repository:'jdlc86/CartaViva',p
  status:'catalog-ledger-verified'};
 const verify=(value)=>{const bytes=Buffer.from(JSON.stringify(value));return verifyH1DeltaResult(bytes,{
  sha:release,expected,genesis,now:Date.parse('2026-11-29T00:00:00Z'),binding:{manifestSha256:H1_DELTA_MANIFEST_SHA256,resultSha256:sha256(bytes)}});};
+test('offline delta reconciliation handles absent, uncertain, partial and exact ledgers without authorizing execution',()=>{
+ const root=process.cwd();
+ const observedGenesis=buildMigrationManifest(root).map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
+ for(const [observedDelta,attemptRecorded,state] of [
+  [null,false,'no-delta-observed'],[null,true,'uncertain-stop'],[[],true,'partial-stop'],
+  [H1_DELTA_LEDGER.slice(0,1),true,'partial-stop'],[H1_DELTA_LEDGER,true,'complete-verify-existing-receipt'],
+  [H1_DELTA_LEDGER.slice(1),true,'inconsistent']
+ ]){
+  const observation=reconcileH1DeltaLedger(root,{observedGenesis,observedDelta,attemptRecorded});
+  assert.equal(observation.state,state);
+  assert.equal(observation.executionAuthorized,false);
+ }
+ assert.equal(reconcileH1DeltaLedger(root,{observedGenesis:observedGenesis.slice(1),observedDelta:null}).state,'inconsistent');
+});
 test('H1 delta pins the reviewed SQL, ordered ledger and original genesis',()=>{
  assert.throws(()=>buildH1DeltaSql(process.cwd()),/cv005_admission_evidence_required/);
  const sql=buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()});

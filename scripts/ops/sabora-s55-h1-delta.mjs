@@ -1,6 +1,6 @@
-// Offline builder: produces SQL only. No connection, credentials or approval.
-// Use solely through the authorized DBA channel after exact-main/CI review.
-import {readFileSync,mkdtempSync,writeFileSync,rmSync,readdirSync} from 'node:fs';
+// Plan and reconciliation are offline. The separate apply entry remains
+// restricted to the authorized isolated DBA channel and reviewed main.
+import {readFileSync,mkdtempSync,writeFileSync,rmSync,readdirSync,lstatSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -317,6 +317,34 @@ function reviewedTransactions(root,{manifest=buildMigrationManifest(root),readSq
 export function verifyH1DeltaSqlFiles(root){
  reviewedTransactions(root);
 }
+export function planH1Delta(root,sha){
+ if(!/^[a-f0-9]{40}$/.test(sha??'')||
+  runReviewedGit(root,['rev-parse','HEAD']).toString('utf8').trim()!==sha||
+  runReviewedGit(root,['rev-parse',sha+':supabase/migrations']).toString('utf8').trim()!=='634d7e863554ba4d5704275164abbd30213d16b7'||
+  runReviewedGit(root,['--no-optional-locks','status','--porcelain','--untracked-files=all']).length)
+  stop('exact_clean_planning_checkout_required');
+ const {genesisRows,pieces}=reviewedTransactions(root,{readSql:name=>
+  runReviewedGit(root,['show',sha+':docs/security/sql-candidates/'+name])});
+ return {releaseSha:sha,genesisCount:genesisRows.length,deltaCount:pieces.length,
+  genesisManifestSha256:GENESIS_MANIFEST_SHA256,deltaManifestSha256:H1_DELTA_MANIFEST_SHA256,
+  deltaLedgerSha256:H1_DELTA_LEDGER_SHA256,executionAuthorized:false};
+}
+
+// Compare the existing ordered, non-secret ledger projections. This does not
+// query PostgreSQL, attest a snapshot's origin, or issue/reconstruct a receipt.
+export function reconcileH1DeltaLedger(root,{observedGenesis,observedDelta,attemptRecorded}){
+ const {genesisRows}=reviewedTransactions(root);
+ let state='inconsistent';
+ if(stableStringify(observedGenesis)===stableStringify(genesisRows)){
+  if(observedDelta===null)state=attemptRecorded?'uncertain-stop':'no-delta-observed';
+  else if(Array.isArray(observedDelta)&&observedDelta.length<=H1_DELTA_LEDGER.length&&
+   stableStringify(observedDelta)===stableStringify(H1_DELTA_LEDGER.slice(0,observedDelta.length)))
+   state=observedDelta.length===H1_DELTA_LEDGER.length?'complete-verify-existing-receipt':'partial-stop';
+ }
+ return {state,genesisCount:Array.isArray(observedGenesis)?observedGenesis.length:null,
+  deltaCount:observedDelta===null?0:Array.isArray(observedDelta)?observedDelta.length:null,
+  attemptRecorded:attemptRecorded===true,executionAuthorized:false};
+}
 export function buildH1DeltaSql(root,{admission,...options}={}){
  const initialGuard=loginAdmissionSql(admission);
  const {genesisRows,pieces}=reviewedTransactions(root,options);
@@ -427,12 +455,13 @@ export function runH1DbaSql({output,t,password,limits},sql){
    encoding:'utf8',maxBuffer:4*1024*1024,timeout:limits.total});
  }finally{rmSync(dir,{recursive:true,force:true});}
 }
-export function assertNoH1DeltaAttempt(output,{finalSha}={}){
+function observedDeltaAttempts(output){
  const known=/^sql-h1-delta-(?:(intent|unknown)-)?([a-f0-9]{40})\.json$/;
- if(readdirSync(output).some(name=>{
-  const match=known.exec(name);
-  return match&&(match[2]!==finalSha||match[1]==='unknown');
- }))stop('previous_attempt_reconcile_no_retry');
+ return readdirSync(output).map(name=>known.exec(name)).filter(Boolean);
+}
+export function assertNoH1DeltaAttempt(output,{finalSha}={}){
+ if(observedDeltaAttempts(output).some(([, kind,sha])=>sha!==finalSha||kind==='unknown'))
+  stop('previous_attempt_reconcile_no_retry');
 }
 function applyH1Delta(root,env){
  const sha=env.SABORA_S46_RELEASE_SHA;
@@ -472,6 +501,19 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
   const root=resolve(fileURLToPath(new URL('../..',import.meta.url)));
   if(process.argv.length===3&&process.argv[2]==='apply')applyH1Delta(root,process.env);
+  else if(process.argv.length===4&&process.argv[2]==='plan')
+   process.stdout.write(JSON.stringify(planH1Delta(root,process.argv[3]))+'\n');
+  else if(process.argv.length===6&&process.argv[2]==='reconcile'){
+   const readLedger=path=>{
+    const meta=lstatSync(path);
+    if(!meta.isFile()||meta.size>131072)stop('invalid_observed_ledger_file');
+    return JSON.parse(readFileSync(path,'utf8'));
+   };
+   const [genesisPath,deltaPath,output]=process.argv.slice(3);
+   const result=reconcileH1DeltaLedger(root,{observedGenesis:readLedger(genesisPath),
+    observedDelta:readLedger(deltaPath),attemptRecorded:observedDeltaAttempts(output).length>0});
+   process.stdout.write(JSON.stringify(result)+'\n');
+  }
   else stop('arguments_denied');
  }catch(e){process.stderr.write((String(e.message).startsWith('sabora_h1_delta_stop:')?e.message:
   'sabora_h1_delta_stop:preflight_or_execution_failed')+'\n');process.exitCode=1;}

@@ -2032,3 +2032,7 @@ Candidato para revisión con nueve verificadores SCRAM y seis HMAC transportados
 ## 217. S56 R8 — admisión exacta CV005 y continuidad H1 (01-12-2026)
 
 Draft #95, candidato funcional `ba8fc6b6d427b69c378a99f95e32c48321a6d747`. V2 §12 enlaza stage y Auth históricos con el recibo delta, provisión y concesión ROOT del SHA final. PG17 NOSUPERUSER verificó la admisión exacta de 23 LOGIN sintéticos, la frontera CV005, 103+15 SQL intactos y la transición hasta emisión ROOT con una provisión. CI y dictamen por corte constan en el informe. **NO-GO operativo** por custodia §11, evidencias materiales, puertas V2 y autorizaciones pendientes. R6 NOT RUN. El hito corresponde a admisión técnica de despliegue. Los estados de aceptación funcional y visual siguen su calendario. [Informe único R8](../reviews/SABORA_S55_H1_PRIVATE_PROVISION_R5_2026-11-30.md#r8--admisión-cv005-y-continuidad-hasta-el-sha-definitivo-01-12-2026).
+
+## 218. S58 — Release autónomo de Gateway
+
+Candidato del [Issue #97](https://github.com/jdlc86/CartaViva/issues/97) sobre `8cc3f0b2`, con emisor único V2, recibo automático y clasificación offline de la cadena SQL que preserva los 118 blobs. El [runbook único y matriz](../runbooks/SABORA_S58_RELEASE_V2_RUNBOOK.md) recogen dependencias, riesgos y estados del hito. Dictamen técnico y CI por SHA en el PR. Admisión DBA, provisión, primer despliegue y uso real permanecen en **NO-GO**. Aceptación de ambas PWA según su calendario.

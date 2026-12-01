@@ -200,13 +200,24 @@ jobs:
           ssh-keygen -F 146.59.145.64 -f "$known" > /dev/null
           # Server side must use one Sabora-only forced command. No generic
           # SSH shell, global sudo, SCP, SFTP, networking or Docker admin.
-          {
-            if [[ "$RELEASE_OPERATION" == deploy ]]; then
-              node scripts/ci/sabora-release-transport.mjs "$RUNNER_TEMP/sabora-release-package"
-            else
-              node scripts/ci/sabora-release-rollback-request.mjs
-            fi
-          } | ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes \
+          args=(send "$RELEASE_OPERATION")
+          if [[ "$RELEASE_OPERATION" == deploy ]]; then
+            args+=("$RUNNER_TEMP/sabora-release-package")
+          fi
+          receipt="$RUNNER_TEMP/sabora-release-result.json"
+          if ! node scripts/ci/sabora-release-transport.mjs "${args[@]}" | ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
+              -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no \
               -i "$key" -p 22 sabora-release@146.59.145.64 \
-              "sabora-release-v2 $RELEASE_OPERATION $RELEASE_SHA $AUTHORIZATION_ID $AUTHORIZATION_HASH $GITHUB_RUN_ID"
+              "sabora-release-v2 $RELEASE_OPERATION $RELEASE_SHA $AUTHORIZATION_ID $AUTHORIZATION_HASH $GITHUB_RUN_ID" > "$receipt"; then
+            echo "::error::Release transport failed. Reconcile this authorization against the protected host journal before another release."
+            exit 1
+          fi
+          node scripts/ci/sabora-release-transport.mjs verify-result "$RELEASE_OPERATION" "$receipt"
+      - name: Publish the verified controller result from this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: sabora-release-result
+          path: ${{ runner.temp }}/sabora-release-result.json
+          if-no-files-found: error
+          retention-days: 7

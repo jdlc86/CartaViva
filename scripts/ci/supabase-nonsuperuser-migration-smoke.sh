@@ -487,6 +487,58 @@ node --input-type=module -e '
  import {fixtureCv005Admission} from "./scripts/ci/sabora-s55-h1-r8-fixture.mjs";
  process.stdout.write(buildH1DeltaSql(process.cwd(),{admission:fixtureCv005Admission()}));
 ' > "$delta_sql"
+# Observe a real partial delta in a second database of this same no-network
+# fixture. Stop the stream after COMMIT 1 and verify that replay cannot run.
+partial_db="${database}_partial"
+fixture_roles "CREATE DATABASE $partial_db TEMPLATE $database"
+s58_observation="$(mktemp -d "$RUNNER_TEMP/sabora-h1-observed-XXXXXX")"
+# Exercise the exact delta's cooperative exclusion before any ledger DDL.
+docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" \
+ -c 'SELECT pg_advisory_lock(513046,1); SELECT pg_sleep(6);' > /dev/null &
+s58_lock_holder=$!
+s58_lock_ready=false
+for _ in $(seq 1 20); do
+ if [[ "$(docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" -c \
+  "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND classid=513046 AND objid=1 AND objsubid=2
+   AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND granted)")" == t ]]; then
+  s58_lock_ready=true; break
+ fi
+ sleep 0.1
+done
+[[ "$s58_lock_ready" == true ]]
+if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" \
+ < "$delta_sql" > "$delta_log" 2>&1; then
+ echo 'sabora_h1_delta_concurrency_not_denied' >&2; exit 1
+fi
+grep -Fq 'sabora_h1_delta_concurrent' "$delta_log"
+wait "$s58_lock_holder"
+[[ "$(docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" -c \
+ "SELECT to_regclass('sabora_migration_meta.applied_h1_delta') IS NULL")" == t ]]
+echo 'sabora_h1_delta_cooperative_concurrency_denied_before_ledger'
+node --input-type=module -e '
+ import {readFileSync} from "node:fs";
+ const sql=readFileSync(process.argv[1],"utf8");
+ const end=sql.indexOf("\nCOMMIT;");
+ if(end<0)throw Error("fixture_commit_absent");
+ process.stdout.write(sql.slice(0,end+8)+"\n");
+' "$delta_sql" > "$s58_observation/first.sql"
+docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" < "$s58_observation/first.sql"
+if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" \
+ < "$delta_sql" > "$delta_log" 2>&1; then
+ echo 'sabora_h1_partial_replay_not_denied' >&2; exit 1
+fi
+grep -Fq 'sabora_h1_delta_already_started' "$delta_log"
+docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" -c \
+ "SELECT jsonb_agg(jsonb_build_object('version',version,'name',name,'sha256',sha256,'application_count',application_count)
+  ORDER BY version) FROM sabora_migration_meta.applied_migrations" > "$s58_observation/genesis.json"
+docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" -c \
+ "SELECT jsonb_agg(jsonb_build_object('ordinal',ordinal,'name',name,'sha256',sha256,'application_count',application_count)
+  ORDER BY ordinal) FROM sabora_migration_meta.applied_h1_delta" > "$s58_observation/delta.json"
+node scripts/ops/sabora-s55-h1-delta.mjs reconcile "$s58_observation/genesis.json" "$s58_observation/delta.json" "$s58_observation" |
+ grep -Fxq '{"state":"partial-stop","genesisCount":103,"deltaCount":1,"attemptRecorded":false,"executionAuthorized":false}'
+echo 'sabora_h1_partial_ledger_offline_reconciliation_verified'
+rm -f "$s58_observation/first.sql" "$s58_observation/genesis.json" "$s58_observation/delta.json"
+rmdir "$s58_observation"
 docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
  < "$delta_sql" > "$delta_log"
 node --input-type=module -e '

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough,Readable} from 'node:stream';
 import {createHash} from 'node:crypto';
-import {sendReleaseBundle} from '../scripts/ci/sabora-release-transport.mjs';
+import {sendReleaseBundle,sendReleaseRequestV2,verifyReleaseDelivery} from '../scripts/ci/sabora-release-transport.mjs';
 import {receiveReleaseBundle} from '../scripts/ops/sabora-release-receiver.mjs';
 import {buildReleaseBundleManifest} from '../scripts/ci/sabora-release-bundle.mjs';
 import {createGitHubReleaseAuthorization} from '../scripts/ci/sabora-release-authorization-v2.mjs';
@@ -38,6 +38,28 @@ async function specimen(){
  const command='sabora-release-v2 deploy '+SHA+' '+consent.authorizationId+' '+consent.authorizationSha256+' 45081697324';
  return {root,stage,paths,consent,command,manifestBytes};
 }
+test('the single V2 sender requires authorization and sends rollback without an artifact',async()=>{
+ const output=new PassThrough();
+ await assert.rejects(sendReleaseRequestV2(output,{operation:'rollback'}),/invalid_v2_request/);
+ const consent=createGitHubReleaseAuthorization({actor:'jdlc86',runId:'45081697324',attempt:1,operation:'rollback',sha:SHA});
+ await assert.rejects(sendReleaseRequestV2(output,{operation:'rollback',approvalB64:consent.approvalB64,
+  manifestBytes:Buffer.from('{}')}),/rollback_no_package/);
+ await sendReleaseRequestV2(output,{operation:'rollback',approvalB64:consent.approvalB64});
+ const packet=[];
+ for await(const chunk of output)packet.push(chunk);
+ assert.deepEqual(JSON.parse(Buffer.concat(packet)),{protocol:'sabora-rollback-wire/v2',approvalB64:consent.approvalB64});
+});
+test('workflow only publishes a healthy durable receipt for the exact operation, SHA and authorization',()=>{
+ const scope={releaseSha:SHA,operation:'deploy',authorizationId:'GH45081697324-A1'};
+ const receipt={schema:'sabora-controller-result/v1',...scope,state:'healthy',durablyRecorded:true,
+  environment:'production',operationalAcceptance:false};
+ const encode=value=>Buffer.from(JSON.stringify(value));
+ assert.deepEqual(verifyReleaseDelivery(encode(receipt),scope),receipt);
+ for(const patch of [{state:'unknown'},{releaseSha:'e'.repeat(40)},{operation:'rollback'},
+  {authorizationId:'GH45081697325-A1'},{environment:'disposable-lab'},{extra:'private'}])
+  assert.throws(()=>verifyReleaseDelivery(encode({...receipt,...patch}),scope),/invalid_controller_result_reconcile/);
+ assert.throws(()=>verifyReleaseDelivery(Buffer.alloc(0),scope),/invalid_controller_result_reconcile/);
+});
 test('V2 complete immutable source -> no-signature wire -> private Sabora-only staging',async()=>{
  const s=await specimen();
  try{

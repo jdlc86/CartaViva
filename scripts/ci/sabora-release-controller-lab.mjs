@@ -8,7 +8,7 @@ import {sign} from 'node:crypto';
 import {once} from 'node:events';
 import {buildReleaseBundleManifest} from './sabora-release-bundle.mjs';
 import {buildControllerArtifact} from './sabora-release-controller-artifact.mjs';
-import {sendReleaseBundle} from './sabora-release-transport.mjs';
+import {sendReleaseBundle,sendReleaseRequestV2,verifyReleaseDelivery} from './sabora-release-transport.mjs';
 import {createGitHubReleaseAuthorization} from './sabora-release-authorization-v2.mjs';
 import {renderRollbackEnvelope} from './sabora-release-rollback-request.mjs';
 import {EVIDENCE_KEYS,SABORA_RELEASE_SCOPE,stableStringify} from './sabora-release-governor.mjs';
@@ -51,8 +51,10 @@ function sentinel(){
 }
 function snapshot(){return [...SABORA_RELEASE_SCOPE.services.map(s=>docker(['container','inspect','--format','{{.Id}} {{.Image}} {{.State.StartedAt}}','sabora-'+s+'-1'],{allowFailure:true}).stdout),
  ...createdImages.map(tag=>docker(['image','inspect','--format','{{.Id}}',tag],{allowFailure:true}).stdout)].join('|');}
-const sshBase=()=>['-F','/dev/null','-p','22229','-i',work+'/ssh-client','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
- '-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+work+'/known_hosts','-o','ConnectTimeout=5','sabora-release@127.0.0.1'];
+const sshBase=({knownHosts=work+'/known_hosts',identity=work+'/ssh-client'}={})=>
+ ['-F','/dev/null','-p','22229','-i',identity,'-o','BatchMode=yes','-o','IdentitiesOnly=yes',
+  '-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+knownHosts,
+  '-o','GlobalKnownHostsFile=/dev/null','-o','UpdateHostKeys=no','-o','ConnectTimeout=5','sabora-release@127.0.0.1'];
 // Capture ONLY bounded, nonsecret state from the disposable lab before its
 // cleanup. Never upload raw logs, inspect output, environment or fixture keys.
 // An unexpected failed positive session remains a failed test.
@@ -90,8 +92,11 @@ function capturePositiveFailure(stderr,exitCode){
  chmodSync(output,0o755);
  console.error('sabora_controller_lab_failure:'+JSON.stringify(diagnostic));
 }
-async function session(command,feed,{expectSuccess=false}={}){
- const child=spawn('ssh',[...sshBase(),command],{stdio:['pipe','pipe','pipe']});let stdout='',stderr='';
+async function session(command,feed,{expectSuccess=false,knownHosts,identity}={}){
+ // Only the pinned loopback SSH transport is available here, with neither a
+ // Gateway service nor a runner environment providing its API credentials.
+ const child=spawn('ssh',[...sshBase({knownHosts,identity}),command],
+  {stdio:['pipe','pipe','pipe'],env:{PATH:process.env.PATH,LANG:'C'}});let stdout='',stderr='';
  child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);child.stdin.on('error',()=>{});const exited=once(child,'close');
  try{if(feed)await feed(child.stdin);else child.stdin.end();}catch{child.stdin.destroy();}
  const [code]=await exited;
@@ -406,15 +411,15 @@ try{
  assert.match(changed.stderr,/sabora_controller_stop:v2_install_hash_mismatch/);
 }finally{put(P.config,originalV2Config);}
 ok('v2-modified-installation-config-denied-before-ssh-or-docker');
-const v2Authorize=(bundle,operation,attempt)=>createGitHubReleaseAuthorization({
- actor:'jdlc86',runId,attempt,operation,sha:bundle.sha,
+const v2Authorize=(bundle,operation,attempt,sourceIssueNumber=null)=>createGitHubReleaseAuthorization({
+ actor:'jdlc86',runId,attempt,operation,sha:bundle.sha,sourceIssueNumber,
  bundleManifestSha256:operation==='deploy'?sha256(bundle.manifestBytes):null,
  now:Date.now()-5000
 });
 const v2Command=(auth,bundle,operation)=>[
  'sabora-release-v2',operation,bundle.sha,auth.authorizationId,auth.authorizationSha256,runId].join(' ');
-const v2Transmit=(bundle,auth)=>stream=>sendReleaseBundle(stream,{
- approvalB64:auth.approvalB64,manifestBytes:bundle.manifestBytes,paths:bundle.paths
+const v2Transmit=(bundle,auth)=>stream=>sendReleaseRequestV2(stream,{
+ operation:'deploy',approvalB64:auth.approvalB64,manifestBytes:bundle.manifestBytes,paths:bundle.paths
 });
 // A V1 signed authorization MUST NOT be accepted by the newly provisioned
 // V2 root entry, even when the old keys still happen to exist on this lab host.
@@ -422,7 +427,7 @@ await denied('v2-rejects-old-signed-v1-wire',a,approval(a,'deploy','LAB-V1-NOT-A
 const genesisMarker=join(P.state,'genesis-exception-consumed.json');
 async function deniedV2(label,bundle,operation,attempt,expectedError){
  const auth=v2Authorize(bundle,operation,attempt);
- const send=operation==='rollback'?stream=>stream.end(renderRollbackEnvelope({approvalB64:auth.approvalB64})):
+ const send=operation==='rollback'?stream=>sendReleaseRequestV2(stream,{operation,approvalB64:auth.approvalB64}):
   stream=>stream.end(JSON.stringify({protocol:'sabora-release-wire/v2',approvalB64:auth.approvalB64,
    manifestB64:bundle.manifestBytes.toString('base64')})+'\n');
  const result=await denied(label,bundle,{command:v2Command(auth,bundle,operation),body:{operation}},send);
@@ -539,18 +544,29 @@ put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
 installConfig(configuredH1);
 assert.equal(existsSync(genesisMarker),false);
 
-const v2Deploy=v2Authorize(c,'deploy',1),v2DeployCommand=v2Command(v2Deploy,c,'deploy');
+const v2Deploy=v2Authorize(c,'deploy',1,902),v2DeployCommand=v2Command(v2Deploy,c,'deploy');
 const v2Before=snapshot();sentinel();
+const wrongKnownHosts=join(work,'wrong-known-hosts');
+put(wrongKnownHosts,'[127.0.0.1]:22229 '+readFileSync(work+'/ssh-client.pub','utf8').trim().split(' ').slice(0,2).join(' ')+'\n');
+const wrongPeer=await session(v2DeployCommand,undefined,{knownHosts:wrongKnownHosts});
+assert.match(wrongPeer.stderr,/Host key verification failed/);
+const noKey=await session(v2DeployCommand,undefined,{identity:join(work,'missing-client')});
+assert.match(noKey.stderr,/Permission denied/);
+assert.equal(snapshot(),v2Before);
+assert.equal(existsSync(join(P.ledger,v2Deploy.authorizationId+'.json')),false);
+ok('v2-untrusted-host-and-absent-client-denied-before-consumption');
 let v2MonitorFailure=null;
 const v2SentinelMonitor=setInterval(()=>{
  try{sentinel();}catch(error){v2MonitorFailure=error;}
 },350);
 try{
  const v2Delivery=await session(v2DeployCommand,v2Transmit(c,v2Deploy),{expectSuccess:true});
- assert.equal(JSON.parse(v2Delivery.stdout).state,'healthy');
+ const receiptScope={operation:'deploy',releaseSha:c.sha,authorizationId:v2Deploy.authorizationId,environment:LAB_ENVIRONMENT};
+ assert.equal(verifyReleaseDelivery(Buffer.from(v2Delivery.stdout),receiptScope).state,'healthy');
+ assert.throws(()=>verifyReleaseDelivery(Buffer.alloc(0),receiptScope),/invalid_controller_result_reconcile/);
  assert.equal(parse(P.ledger+'/history.json').activeReleaseSha,c.sha);
  const result=parse(join(P.ledger,v2Deploy.authorizationId+'.result.json'));
- assert.deepEqual(result.github,{actor:'jdlc86',runId,runAttempt:1,sourceIssueNumber:null});
+ assert.deepEqual(result.github,{actor:'jdlc86',runId,runAttempt:1,sourceIssueNumber:902});
  assert.equal(result.details.genesis.sqlResultSha256,binding.sqlResultSha256);
  assert.equal(result.details.genesis.sqlSourceSha,a.sha);
  assert.equal(hashFile(join(P.evidence,'sql-genesis-'+a.sha+'.json')),binding.sqlResultSha256);
@@ -562,6 +578,7 @@ try{
  assert.equal(parse(genesisMarker).authorizationId,v2Deploy.authorizationId);
  assert.notEqual(snapshot(),v2Before);sentinel();
  ok('v2-real-ssh-sql-bound-fictitious-genesis-and-sentinel');
+ ok('v2-direct-ssh-without-gateway-and-durable-receipt');
  await denied('v2-one-use-replay-denied',c,
   {command:v2DeployCommand,body:{operation:'deploy'}},v2Transmit(c,v2Deploy));
  await deniedV2('v2-second-deploy-requires-ordinary-recovery',c,'deploy',10,/v2_ordinary_recovery_required/);
