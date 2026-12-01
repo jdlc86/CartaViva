@@ -61,7 +61,10 @@ test('retired plan has one CI replacement and SQL observation stays private and 
  const removed=spawnSync(process.execPath,[scriptPath,'plan'],{encoding:'utf8',env:{PATH:process.env.PATH??''}});
  assert.equal(removed.status,1);
  assert.match(removed.stderr,/sabora_s46_stop:invalid_operation/);
- const ciObserve=spawnSync(process.execPath,[scriptPath,'observe'],{encoding:'utf8',env:{GITHUB_ACTIONS:'true',PATH:process.env.PATH??''}});
+ const ciObserve=spawnSync(process.execPath,[scriptPath,'observe'],{encoding:'utf8',env:{
+  GITHUB_ACTIONS:'true',PATH:process.env.PATH??'',
+  SABORA_S46_OPERATOR_APPROVAL:'explicit-one-time-readonly'
+ }});
  assert.equal(ciObserve.status,1);
  assert.match(ciObserve.stderr,/sabora_s46_stop:authorized_custodian_required/);
  assert.match(script,/PGSSLMODE:'verify-full'/);
