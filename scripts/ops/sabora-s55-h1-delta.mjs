@@ -1,6 +1,6 @@
 // Offline builder: produces SQL only. No connection, credentials or approval.
 // Use solely through the authorized DBA channel after exact-main/CI review.
-import {readFileSync,mkdtempSync,writeFileSync,rmSync,lstatSync} from 'node:fs';
+import {readFileSync,mkdtempSync,writeFileSync,rmSync,readdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -10,6 +10,7 @@ import {stableStringify} from '../ci/sabora-release-governor.mjs';
 import {H1_DELTA_ENTRIES,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
 import {verifyGenesisSqlResult} from './sabora-release-sql-genesis.mjs';
 import {assertSaboraExecutor,validateTransport,loadPrivateFile,writePrivateReceipt,runReviewedGit,PROJECT_ID,REPO} from '../ci/sabora-s46-dba-readonly.mjs';
+import {H1_EVIDENCE_SOURCE_SHA,readH1Cv005Admission} from './sabora-s55-h1-cv005-admission.mjs';
 const stop=reason=>{throw Error('sabora_h1_delta_stop:'+reason);};
 const jsonSql=value=>"pg_catalog.convert_from(pg_catalog.decode('"+Buffer.from(JSON.stringify(value),'utf8').toString('base64')+"','base64'),'UTF8')::jsonb";
 const table='sabora_migration_meta.applied_h1_delta';
@@ -42,9 +43,112 @@ END; $s55_delta_acl$;
 CREATE TRIGGER sabora_h1_delta_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON ${table}
  FOR EACH STATEMENT EXECUTE FUNCTION sabora_migration_meta.reject_ledger_mutation();
 `;
-// Same catalog checks as the original disposable DBA harness; they run before
-// the success marker in BOTH the lab and the approved operator session.
-export const H1_DELTA_CATALOG_SQL=`DO $s55_catalog_1$ BEGIN
+
+// Like the S51 genesis guard, check the entire Sabora role graph on both
+// sides of every COMMIT. H1 is an upgrade: the pre-existing runtime LOGINs
+// must remain exactly the same identities, not become a new role authority.
+// The snapshot is session-local and contains catalog identities only.
+// NOLOGIN roles created by the pinned genesis and delta. The physical LOGINs
+// are supplied independently by the verified historical inventory.
+const NOLOGIN_ROLES=[
+ 'sabora_admin_tables_reader','sabora_admin_writer','sabora_staff_reader',
+ 'sabora_catalog_fn_owner','sabora_catalog_reader','sabora_customer_flow_fn_owner','sabora_customer_flow_runtime',
+ 'sabora_customer_registration_fn_owner','sabora_customer_registration_runtime',
+ 'sabora_customer_session_fn_owner','sabora_customer_session_runtime',
+ 'sabora_f12_customer_runtime','sabora_f12_operations_runtime','sabora_f12_pending_reader_runtime',
+ 'sabora_b3_confirmation_runtime','sabora_b3_h6_reader_runtime','sabora_b3_h4_transition_runtime',
+ 'sabora_h6_account_close_runtime','sabora_h6_customer_runtime','sabora_h6_fn_owner',
+ 'sabora_h6_operations_runtime','sabora_h6_provider_runtime','sabora_m2_customer_event_runtime',
+ 'sabora_m3_catalog_runtime','sabora_m3_management_fn_owner','sabora_m3_tables_runtime',
+ 'sabora_m5_comms_admin_runtime','sabora_m5_comms_fn_owner','sabora_m5_comms_public_runtime',
+ 'sabora_order_operations_fn_owner','sabora_ownership_fn_owner','sabora_ownership_runtime',
+ 'sabora_staff_directory_fn_owner','sabora_staff_identity_fn_owner','sabora_staff_lifecycle_fn_owner',
+ 'sabora_waiter_call_customer_runtime','sabora_waiter_call_fn_owner','sabora_waiter_call_staff_runtime',
+ 'sabora_root_bootstrap_fn_owner','sabora_root_recovery_fn_owner','sabora_staff_invitation_enqueue_fn_owner',
+ 'sabora_staff_custody_fn_owner','sabora_staff_custody_reader_fn_owner','sabora_staff_enrollment_fn_owner',
+ 'sabora_staff_invitation_dispatch_fn_owner','sabora_floor_push_fn_owner'
+];
+function loginAdmissionSql({logins,grantor}={}){
+ if(!Array.isArray(logins)||logins.length!==23||new Set(logins).size!==23||
+  logins.some(name=>typeof name!=='string'||!/^sabora_[a-z0-9_]{1,56}$/.test(name)||
+   name.endsWith('_owner')||NOLOGIN_ROLES.includes(name))||
+  grantor?.oid!==10||typeof grantor.name!=='string'||!/^[a-z][a-z0-9_]{0,62}$/.test(grantor.name))
+  stop('cv005_admission_evidence_required');
+ return `CREATE TEMP TABLE sabora_h1_cv005_policy ON COMMIT PRESERVE ROWS AS SELECT
+ ${jsonSql(logins)} AS logins,${jsonSql(NOLOGIN_ROLES)} AS nologins,
+ ${grantor.oid}::oid AS grantor_oid,(${jsonSql(grantor.name)} #>> '{}') AS grantor_name;
+CREATE TEMP TABLE sabora_h1_existing_logins ON COMMIT PRESERVE ROWS AS
+ SELECT oid,rolname FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin;
+`;
+}
+export const H1_DELTA_CV005_SQL=`DO $s55_cv005$ DECLARE policy record; BEGIN
+ SELECT * INTO STRICT policy FROM pg_temp.sabora_h1_cv005_policy;
+ IF current_user<>session_user THEN RAISE EXCEPTION 'sabora_h1_delta_role_changed'; END IF;
+ IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles
+  WHERE oid=policy.grantor_oid AND rolname=policy.grantor_name AND rolsuper)
+ THEN RAISE EXCEPTION 'sabora_h1_delta_bootstrap_grantor_mismatch'; END IF;
+ IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE left(r.rolname,7)='sabora_' AND
+  ((r.rolcanlogin AND (policy.nologins ? r.rolname::text OR right(r.rolname,6)='_owner')) OR
+   r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR
+   ((r.rolcanlogin OR right(r.rolname,6)='_owner') AND r.rolinherit)))
+ THEN RAISE EXCEPTION 'sabora_h1_delta_unsafe_role_attributes'; END IF;
+ IF (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname) ORDER BY oid)
+     FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin)
+    IS DISTINCT FROM
+    (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(oid,rolname) ORDER BY oid)
+     FROM pg_temp.sabora_h1_existing_logins)
+ THEN RAISE EXCEPTION 'sabora_h1_delta_login_set_changed'; END IF;
+ IF (SELECT COALESCE(pg_catalog.jsonb_agg(rolname::text ORDER BY rolname::text COLLATE "C"),'[]'::jsonb)
+     FROM pg_temp.sabora_h1_existing_logins) IS DISTINCT FROM policy.logins
+ THEN RAISE EXCEPTION 'sabora_h1_delta_login_inventory_mismatch'; END IF;
+ IF EXISTS (
+  SELECT 1 FROM pg_catalog.pg_auth_members m
+   JOIN pg_catalog.pg_roles g ON g.oid=m.roleid
+   JOIN pg_catalog.pg_roles member ON member.oid=m.member
+   JOIN pg_catalog.pg_roles grantor ON grantor.oid=m.grantor
+  WHERE (left(g.rolname,7)='sabora_' OR left(member.rolname,7)='sabora_')
+   AND NOT ((policy.nologins ? g.rolname::text OR policy.logins ? g.rolname::text)
+    AND member.rolname=session_user::text AND grantor.oid=policy.grantor_oid
+    AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option)
+ ) THEN RAISE EXCEPTION 'sabora_h1_delta_unsafe_membership'; END IF;
+ IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_namespace n ON n.nspname='sabora'
+  WHERE left(r.rolname,7)='sabora_' AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))
+ THEN RAISE EXCEPTION 'sabora_h1_delta_residual_schema_create'; END IF;
+END; $s55_cv005$;
+`;
+
+const h1PrivateTables=[
+ [4,'root_bootstrap_grants','root_bootstrap_receipt'],
+ [6,'staff_invitation_outbox'],[7,'staff_invitation_custody_candidate'],[10,'staff_registration_receipts_candidate'],
+ [13,'root_recovery_keys_candidate','root_recovery_state_candidate','root_recovery_audit_candidate',
+  'root_recovery_mail_contact_candidate','root_recovery_mail_pending_candidate','root_recovery_mail_job_candidate',
+  'staff_recovery_intent_candidate','staff_recovery_delivery_candidate','staff_recovery_registration_candidate'],
+ [14,'floor_push_subscriptions','floor_push_schedule']
+];
+function privateTableBoundary(ordinal){
+ const tables=h1PrivateTables.filter(([first])=>first<=ordinal).flatMap(([, ...names])=>names);
+ if(!tables.length)return '';
+ return `DO $s55_tables$ BEGIN
+ IF EXISTS (
+  SELECT 1 FROM pg_catalog.jsonb_array_elements_text(${jsonSql(tables)}) wanted(name)
+  LEFT JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass('sabora.'||wanted.name)
+  WHERE c.oid IS NULL OR c.relkind<>'r' OR pg_catalog.pg_get_userbyid(c.relowner)<>session_user
+   OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity OR EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles r
+    WHERE (r.rolname IN ('anon','authenticated','service_role') OR
+           (left(r.rolname,7)='sabora_' AND r.rolcanlogin))
+     AND (pg_catalog.has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+   )
+ ) THEN RAISE EXCEPTION 'sabora_h1_delta_private_table_boundary'; END IF;
+END; $s55_tables$;
+`;
+}
+
+// Check each newly available capability before its first COMMIT and
+// recheck the complete set before issuing the final success marker.
+const catalogChecks=[
+ [1,'dispatch_delta',`DO $s55_catalog_1$ BEGIN
  IF (SELECT NOT pg_has_role(current_user,'sabora_h6_fn_owner','SET')
  AND NOT has_schema_privilege('sabora_h6_fn_owner','sabora','CREATE')
  AND count(*)=2 AND bool_and(p.prosecdef
@@ -61,9 +165,9 @@ export const H1_DELTA_CATALOG_SQL=`DO $s55_catalog_1$ BEGIN
  )) IS DISTINCT FROM TRUE THEN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_1'; END IF;
 END; $s55_catalog_1$;
-SELECT 'sabora_s55_dispatch_delta_nonsuperuser_verified';
+`],
 
-DO $s55_catalog_2$ BEGIN
+ [2,'table_change_window_delta',`DO $s55_catalog_2$ BEGIN
  IF (SELECT NOT pg_has_role(current_user,'sabora_m3_management_fn_owner','SET')
  AND NOT has_schema_privilege('sabora_m3_management_fn_owner','sabora','CREATE')
  AND p.prosecdef AND pg_get_userbyid(p.proowner)='sabora_m3_management_fn_owner'
@@ -77,9 +181,9 @@ DO $s55_catalog_2$ BEGIN
  FROM pg_proc p WHERE p.oid='sabora.table_change_window_m3_candidate(jsonb,integer,integer)'::regprocedure) IS DISTINCT FROM TRUE THEN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_2'; END IF;
 END; $s55_catalog_2$;
-SELECT 'sabora_s55_table_change_window_delta_nonsuperuser_verified';
+`],
 
-DO $s55_catalog_3$ BEGIN
+ [3,'dispatch_board_snapshot',`DO $s55_catalog_3$ BEGIN
  IF (SELECT NOT pg_has_role(current_user,'sabora_order_operations_fn_owner','SET')
  AND NOT pg_has_role(current_user,'sabora_h6_fn_owner','SET')
  AND NOT has_schema_privilege('sabora_order_operations_fn_owner','sabora','CREATE')
@@ -96,9 +200,9 @@ DO $s55_catalog_3$ BEGIN
   'sabora.read_order_operations_dispatch_board_h6_candidate(text,text,uuid,text,text,bigint,uuid,integer,integer,bigint,bigint,text)'::regprocedure) IS DISTINCT FROM TRUE THEN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_3'; END IF;
 END; $s55_catalog_3$;
-SELECT 'sabora_s55_dispatch_board_snapshot_nonsuperuser_verified';
+`],
 
-DO $s55_catalog_4$ BEGIN
+ [13,'identity_delta',`DO $s55_catalog_4$ BEGIN
  IF (WITH owners AS (SELECT oid,rolname,rolcanlogin,rolsuper,rolbypassrls FROM pg_catalog.pg_roles
   WHERE rolname IN ('sabora_root_bootstrap_fn_owner','sabora_root_recovery_fn_owner',
    'sabora_staff_lifecycle_fn_owner','sabora_staff_invitation_enqueue_fn_owner',
@@ -116,9 +220,9 @@ DO $s55_catalog_4$ BEGIN
  FROM owners) IS DISTINCT FROM TRUE THEN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_4'; END IF;
 END; $s55_catalog_4$;
-SELECT 'sabora_s55_identity_delta_nonsuperuser_verified';
+`],
 
-DO $s55_catalog_5$ BEGIN
+ [14,'floor_push',`DO $s55_catalog_5$ BEGIN
  IF (SELECT count(*)=6 AND bool_and(p.prosecdef AND NOT pg_has_role(current_user,r.oid,'SET')
   AND NOT has_schema_privilege(r.oid,'sabora','CREATE')
   AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
@@ -128,9 +232,9 @@ DO $s55_catalog_5$ BEGIN
  WHERE r.rolname='sabora_floor_push_fn_owner' AND p.pronamespace='sabora'::regnamespace) IS DISTINCT FROM TRUE THEN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_5'; END IF;
 END; $s55_catalog_5$;
-SELECT 'sabora_s55_floor_push_nonsuperuser_verified';
+`],
 
-DO $s55_catalog_6$ BEGIN
+ [15,'initial_root',`DO $s55_catalog_6$ BEGIN
  IF (SELECT count(*)=2 AND bool_and(p.prosecdef
   AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
   AND pg_get_userbyid(p.proowner)='sabora_root_bootstrap_fn_owner'
@@ -146,8 +250,11 @@ DO $s55_catalog_6$ BEGIN
   AND tgfoid='sabora.require_root_initial_registration_candidate()'::regprocedure) THEN
   RAISE EXCEPTION 'sabora_h1_delta_catalog_check_6'; END IF;
 END; $s55_catalog_6$;
-SELECT 'sabora_s55_initial_root_nonsuperuser_verified';
-`;
+`]
+];
+const catalogBoundary=ordinal=>catalogChecks.filter(([first])=>first<=ordinal).map(([, ,sql])=>sql).join('');
+export const H1_DELTA_CATALOG_SQL=catalogChecks.map(([, marker,sql])=>
+ sql+`SELECT 'sabora_s55_${marker}_nonsuperuser_verified';\n`).join('');
 const ledgerSelect=`SELECT COALESCE(jsonb_agg(jsonb_build_object('ordinal',ordinal,'name',name,
  'sha256',sha256,'application_count',application_count) ORDER BY ordinal),'[]'::jsonb) FROM ${table}`;
 const checkPrefix=count=>`DO $s55_prefix$ BEGIN
@@ -158,10 +265,10 @@ const checkPrefix=count=>`DO $s55_prefix$ BEGIN
   THEN RAISE EXCEPTION 'sabora_h1_delta_ledger_acl'; END IF;
 END; $s55_prefix$;
 `;
-export function buildH1DeltaSql(root,{manifest=buildMigrationManifest(root),readSql=name=>readFileSync(join(root,'docs/security/sql-candidates',name))}={}){
+function reviewedTransactions(root,{manifest=buildMigrationManifest(root),readSql=name=>readFileSync(join(root,'docs/security/sql-candidates',name))}={}){
  if(manifest.length!==103||sha256(stableStringify(manifest))!=='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528')stop('genesis_manifest_mismatch');
  const genesisRows=manifest.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
- const pieces=H1_DELTA_ENTRIES.map((entry,index)=>{
+ const pieces=H1_DELTA_ENTRIES.map(entry=>{
   const bytes=readSql(entry.name);
   if(!Buffer.isBuffer(bytes)||bytes.length!==entry.bytes||sha256(bytes)!==entry.sha256)stop('reviewed_bytes_changed');
   const sql=bytes.toString('utf8');
@@ -170,17 +277,28 @@ export function buildH1DeltaSql(root,{manifest=buildMigrationManifest(root),read
   if(!Buffer.from(sql).equals(bytes)||/^\s*\\/m.test(sql)||begin.length!==1||end.length!==1||
    begin[0].index>=end[0].index||bare(sql.slice(0,begin[0].index))||
    bare(sql.slice(end[0].index+end[0][0].length)))stop('reviewed_transaction_shape');
-  const cut=begin[0].index+begin[0][0].length;
+  return {sql,cut:begin[0].index+begin[0][0].length,commit:end[0].index,entry};
+ });
+ return {genesisRows,pieces};
+}
+export function verifyH1DeltaSqlFiles(root){
+ reviewedTransactions(root);
+}
+export function buildH1DeltaSql(root,{admission,...options}={}){
+ const initialGuard=loginAdmissionSql(admission);
+ const {genesisRows,pieces}=reviewedTransactions(root,options);
+ const transactions=pieces.map(({sql,cut,commit,entry},index)=>{
   const insert=`INSERT INTO ${table}(ordinal,name,sha256) VALUES (${entry.ordinal},'${entry.name}','${entry.sha256}');\n`;
   return sql.slice(0,cut)+'\n'+(index===0?createLedger:'')+checkPrefix(index)+
-   sql.slice(cut,end[0].index)+'\n'+insert+checkPrefix(index+1)+sql.slice(end[0].index)+'\n';
+   sql.slice(cut,commit)+'\n'+H1_DELTA_CV005_SQL+privateTableBoundary(entry.ordinal)+
+   catalogBoundary(entry.ordinal)+insert+checkPrefix(index+1)+sql.slice(commit)+'\n'+H1_DELTA_CV005_SQL;
  });
  // Keep every original transaction and record its exact bytes within it.
  // No automatic retry: a partial ledger requires explicit reconciliation.
  return `DO $s55_lock$ BEGIN
  IF NOT pg_catalog.pg_try_advisory_lock(513046,1) THEN RAISE EXCEPTION 'sabora_h1_delta_concurrent'; END IF;
  IF pg_catalog.to_regclass('${table}') IS NOT NULL THEN RAISE EXCEPTION 'sabora_h1_delta_already_started'; END IF;
-END; $s55_lock$;\n`+guard(genesisRows)+pieces.join('\n')+guard(genesisRows)+
+END; $s55_lock$;\n`+guard(genesisRows)+initialGuard+H1_DELTA_CV005_SQL+transactions.join('\n')+guard(genesisRows)+
  checkPrefix(H1_DELTA_ENTRIES.length)+H1_DELTA_CATALOG_SQL+`SELECT 'sabora_h1_delta_ledger:' || (${ledgerSelect})::text;
 SELECT 'sabora_h1_delta_catalog_ledger_verified';\n`;
 }
@@ -276,23 +394,34 @@ export function runH1DbaSql({output,t,password,limits},sql){
    encoding:'utf8',maxBuffer:4*1024*1024,timeout:limits.total});
  }finally{rmSync(dir,{recursive:true,force:true});}
 }
+export function assertNoH1DeltaAttempt(output,{finalSha}={}){
+ const known=/^sql-h1-delta-(?:(intent|unknown)-)?([a-f0-9]{40})\.json$/;
+ if(readdirSync(output).some(name=>{
+  const match=known.exec(name);
+  return match&&(match[2]!==finalSha||match[1]==='unknown');
+ }))stop('previous_attempt_reconcile_no_retry');
+}
 function applyH1Delta(root,env){
  const sha=env.SABORA_S46_RELEASE_SHA;
  assertH1DeltaApproval(env,sha);
+ if(sha===H1_EVIDENCE_SOURCE_SHA)stop('final_release_sha_required');
  const output=env.SABORA_S46_OUTPUT_DIR;
  const intentPath=join(output,'sql-h1-delta-intent-'+sha+'.json');
  const resultPath=join(output,'sql-h1-delta-'+sha+'.json');
- if([intentPath,resultPath].some(path=>lstatSync(path,{throwIfNoEntry:false})))stop('previous_attempt_reconcile_no_retry');
+ assertSaboraExecutor({env,root});
+ assertNoH1DeltaAttempt(output);
  const context=prepareH1DbaContext(root,env,'explicit-first-test-h1-delta');
  const {expected,genesis}=context;
- const sql=hostedH1SessionGuard(expected.databaseIdentitySha256)+buildH1DeltaSql(root,{readSql:name=>{
+ const admissionDigest=env.SABORA_S55_APPROVED_CV005_ADMISSION_SHA256;
+ const admission=readH1Cv005Admission(context,admissionDigest);
+ const sql=hostedH1SessionGuard(expected.databaseIdentitySha256)+buildH1DeltaSql(root,{admission,readSql:name=>{
   const path='docs/security/sql-candidates/'+name,bytes=runReviewedGit(root,['show',sha+':'+path]);
   if(!bytes.equals(readFileSync(join(root,path))))stop('reviewed_sql_bytes_changed');return bytes;
  }});
  // Exclusive durable intent before connecting; no replay after an unknown result.
  writePrivateReceipt(intentPath,JSON.stringify({schema:'sabora-h1-delta-attempt/v1',repository:REPO,
   projectId:PROJECT_ID,releaseSha:sha,manifestSha256:H1_DELTA_MANIFEST_SHA256,
-  genesisResultSha256:genesis.sqlResultSha256,startedAt:new Date().toISOString()})+'\n');
+  genesisResultSha256:genesis.sqlResultSha256,cv005AdmissionSha256:admissionDigest,startedAt:new Date().toISOString()})+'\n');
  const run=runH1DbaSql(context,sql);
  let bytes;
  if(!run.error&&run.status===0){
@@ -309,8 +438,7 @@ function applyH1Delta(root,env){
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
   const root=resolve(fileURLToPath(new URL('../..',import.meta.url)));
-  if(process.argv.length===2)process.stdout.write(buildH1DeltaSql(root));
-  else if(process.argv.length===3&&process.argv[2]==='apply')applyH1Delta(root,process.env);
+  if(process.argv.length===3&&process.argv[2]==='apply')applyH1Delta(root,process.env);
   else stop('arguments_denied');
  }catch(e){process.stderr.write((String(e.message).startsWith('sabora_h1_delta_stop:')?e.message:
   'sabora_h1_delta_stop:preflight_or_execution_failed')+'\n');process.exitCode=1;}

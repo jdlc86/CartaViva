@@ -8,10 +8,11 @@ import {assertCustodian,loadPrivateFile,writePrivateReceipt,runReviewedGit,REPO,
  from '../ci/sabora-s46-dba-readonly.mjs';
 import {sha256} from './sabora-release-protected-store.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
-import {prepareH1RuntimeMaterial,h1RuntimeSecretRefs,h1SqlSecretRefs,buildH1RuntimeProvisionSql}
+import {prepareH1RuntimeMaterial,h1RuntimeSecretRefs,h1SqlSecretRefs,buildH1RuntimeProvisionPlan,renderH1RuntimeProvisionStdin}
  from './sabora-s55-h1-runtime-provision.mjs';
-import {prepareH1DbaContext,runH1DbaSql,hostedH1SessionGuard,assertH1DeltaApproval} from './sabora-s55-h1-delta.mjs';
-import {H1_DELTA_MANIFEST_SHA256,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
+import {assertH1DeltaApproval,assertNoH1DeltaAttempt,verifyH1DeltaSqlFiles,hostedH1SessionGuard,prepareH1DbaContext,runH1DbaSql} from './sabora-s55-h1-delta.mjs';
+import {H1_EVIDENCE_SOURCE_SHA} from './sabora-s55-h1-cv005-admission.mjs';
+import {H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
 import {buildInitialRootGrantSql,createInitialRootAuthOperator,createInitialRootGrant,
  readInitialRootGrantResult} from './sabora-s55-root-bootstrap.mjs';
 const stop=code=>{throw Error('sabora_h1_private_stop:'+code);};
@@ -128,31 +129,22 @@ async function issueRootGrant(root,env){
  assertH1DeltaApproval(env,sha,scope);
  const id=env.SABORA_S55_ROOT_ISSUE_REQUEST;
  if(!validUuid(id)||env.SABORA_S55_ROOT_PWA!=='verified-by-authorized-operator')stop('root_grant_not_authorized');
- const stage=readH1PrivateStage(join(output,'h1-runtime-'+sha),sha);
- const refs=stage.inventory.staffIdentity.secrets;
- const prepared=readPreparedRoot(output,sha,stage.secrets[refs.rootAuthEmail]);
- if(stage.inventory.staffIdentity.rootUserId!==prepared.subjectId||
-  env.SABORA_S55_APPROVED_ROOT_AUTH_RESULT_SHA256!==prepared.resultSha256||
-  env.SABORA_S55_APPROVED_RUNTIME_STAGE_SHA256!==stage.stageSha256)stop('root_grant_identity_mismatch');
- const deltaBytes=Buffer.from(get(join(output,'sql-h1-delta-'+sha+'.json')));
- const deltaHash=sha256(deltaBytes);
+ assertNoUncertainH1RootIssue(output);
+ const evidence=readH1ReleaseEvidence(output,sha,env);
  const provisionBytes=get(join(output,'h1-runtime-result-'+sha+'.json')),provision=JSON.parse(provisionBytes);
- if(env.SABORA_S55_APPROVED_DELTA_RESULT_SHA256!==deltaHash||
-  env.SABORA_S55_APPROVED_RUNTIME_RESULT_SHA256!==sha256(provisionBytes)||
-  provision?.schema!=='sabora-h1-runtime-result/v1'||provision.projectId!==PROJECT_ID||
-  provision.releaseSha!==sha||provision.stageSha256!==stage.stageSha256||provision.deltaResultSha256!==deltaHash||
-  provision.status!=='catalog-verified'||provision.addedLogins!==9||provision.addedSigningKeys!==6)
-  stop('root_grant_provision_mismatch');
+ const context=prepareH1DbaContext(root,env,scope);
+ const transition=verifyH1ReleaseEvidence(evidence,context);
+ verifyH1ProvisionResult(provision,transition,sha256(provisionBytes),env.SABORA_S55_APPROVED_RUNTIME_RESULT_SHA256);
+ const {stage,prepared}=evidence;
+ const refs=stage.inventory.staffIdentity.secrets;
  const provider=createInitialRootAuthOperator({secretKey:stage.secrets[refs.authAdmin],
   email:stage.secrets[refs.rootAuthEmail],intentId:prepared.intentId});
  await provider.verify(prepared.subjectId);
- const context=prepareH1DbaContext(root,env,scope);
- verifyH1DeltaResult(deltaBytes,{sha,expected:context.expected,genesis:context.genesis,
-  binding:{manifestSha256:H1_DELTA_MANIFEST_SHA256,resultSha256:deltaHash}});
  const grant=createInitialRootGrant(prepared.subjectId);
  const privateDir=join(output,'h1-root-issue-'+sha+'-'+id);
  mkdirSync(privateDir,{mode:0o700});dir(privateDir);
- const record={releaseSha:sha,requestId:id,grantId:grant.grantId,subjectId:grant.subjectId,
+ const record={releaseSha:sha,evidenceBindingSha256:transition.evidenceBindingSha256,
+  requestId:id,grantId:grant.grantId,subjectId:grant.subjectId,
   authResultSha256:prepared.resultSha256,provisionSha256:sha256(provisionBytes)};
  writePrivateReceipt(join(privateDir,'intent.json'),json({...record,schema:'sabora-root-grant-intent/v1'}));
  writePrivateReceipt(join(privateDir,'code'),grant.authorizationCode);
@@ -170,32 +162,116 @@ async function issueRootGrant(root,env){
  process.stdout.write('sabora_root_grant_ready:private_delivery_only\n');
 }
 
-function provision(root,env){
- const sha=checkout(root,env),output=env.SABORA_S46_OUTPUT_DIR;
- assertH1DeltaApproval(env,sha,'explicit-first-test-h1-runtime-provision');
- const stage=readH1PrivateStage(join(output,'h1-runtime-'+sha),sha);
- if(env.SABORA_S55_APPROVED_RUNTIME_STAGE_SHA256!==stage.stageSha256||
-  env.SABORA_S55_SECRET_LOG_CUSTODY!=='verified-by-authorized-operator')stop('private_stage_or_log_custody_not_authorized');
- const intent=join(output,'h1-runtime-intent-'+sha+'.json'),result=join(output,'h1-runtime-result-'+sha+'.json');
- if([intent,result].some(p=>lstatSync(p,{throwIfNoEntry:false})))stop('previous_attempt_reconcile_no_retry');
+// One reviewed transition for the original H1 evidence. This verifies a
+// separately approved private binding. It does not create one or alter V2 admission.
+export function verifyExistingH1ProvisionEvidence(bytes,{sha,approvedDigest,stage,prepared,deltaBytes,context}){
+ if(!Buffer.isBuffer(bytes)||!digest(approvedDigest)||sha256(bytes)!==approvedDigest||
+  !/^[a-f0-9]{40}$/.test(sha??'')||sha===H1_EVIDENCE_SOURCE_SHA)
+  stop('provision_binding_not_authorized');
+ if(!Buffer.isBuffer(deltaBytes)||!stage||!prepared)stop('provision_binding_invalid');
+ let binding;
+ try{binding=JSON.parse(bytes.toString('utf8'));}catch{stop('provision_binding_invalid');}
+ const {expected,genesis}=context;
+ const receipt=stage.receipt;
+ const expectedBinding={schema:'sabora-h1-provision-evidence-binding/v2',repository:REPO,projectId:PROJECT_ID,
+  sourceSha:H1_EVIDENCE_SOURCE_SHA,targetSha:sha,
+  databaseIdentitySha256:expected.databaseIdentitySha256,databaseTlsIdentitySha256:expected.databaseTlsIdentitySha256,
+  genesisSourceSha:genesis.sqlSourceSha,genesisManifestSha256:genesis.migrationTreeSha256,
+  genesisResultSha256:genesis.sqlResultSha256,genesisLedgerSha256:genesis.appliedLedgerSha256,
+  deltaManifestSha256:H1_DELTA_MANIFEST_SHA256,deltaLedgerSha256:H1_DELTA_LEDGER_SHA256,
+  deltaResultSha256:sha256(deltaBytes),stageSha256:stage.stageSha256,inventorySha256:receipt?.inventorySha256,
+  rootAuthResultSha256:prepared.resultSha256,rootSubjectId:prepared.subjectId};
+ if(stableStringify(binding)!==stableStringify(expectedBinding)||receipt?.releaseSha!==H1_EVIDENCE_SOURCE_SHA||
+  receipt.projectId!==PROJECT_ID||receipt.repository!==REPO||
+  prepared.releaseSha!==H1_EVIDENCE_SOURCE_SHA||prepared.projectId!==PROJECT_ID||
+  !validUuid(prepared.subjectId)||prepared.subjectId!==stage.inventory?.staffIdentity?.rootUserId)
+  stop('provision_binding_invalid');
+ return verifyH1DeltaResult(deltaBytes,{sha,expected,genesis,
+  binding:{manifestSha256:expectedBinding.deltaManifestSha256,resultSha256:expectedBinding.deltaResultSha256}});
+}
+
+export function readH1ReleaseEvidence(output,sha,env){
+ assertNoH1DeltaAttempt(output,{finalSha:sha});
+ const approvedDigest=env.SABORA_S55_APPROVED_PROVISION_BINDING_SHA256;
+ if(!digest(approvedDigest)||sha===H1_EVIDENCE_SOURCE_SHA)stop('provision_binding_not_authorized');
+ const bindingBytes=Buffer.from(get(join(output,'h1-provision-binding-'+sha+'.json')));
+ if(sha256(bindingBytes)!==approvedDigest)stop('provision_binding_not_authorized');
+ const stage=readH1PrivateStage(join(output,'h1-runtime-'+H1_EVIDENCE_SOURCE_SHA),H1_EVIDENCE_SOURCE_SHA);
+ const prepared=readPreparedRoot(output,H1_EVIDENCE_SOURCE_SHA,stage.secrets[stage.inventory.staffIdentity.secrets.rootAuthEmail]);
  const deltaBytes=Buffer.from(get(join(output,'sql-h1-delta-'+sha+'.json')));
- if(env.SABORA_S55_APPROVED_DELTA_RESULT_SHA256!==sha256(deltaBytes))stop('delta_receipt_not_authorized');
- const context=prepareH1DbaContext(root,env,'explicit-first-test-h1-runtime-provision');
- const delta=verifyH1DeltaResult(deltaBytes,{sha,expected:context.expected,genesis:context.genesis,
-  binding:{manifestSha256:H1_DELTA_MANIFEST_SHA256,resultSha256:sha256(deltaBytes)}});
- // Only SQL-required secret values reach the DBA, not provider/cookie/custody/VAPID.
- const sql=hostedH1SessionGuard(context.expected.databaseIdentitySha256)+buildH1RuntimeProvisionSql(stage.inventory,
-  Object.fromEntries(h1SqlSecretRefs(stage.inventory).map(ref=>[ref,stage.secrets[ref]])));
- const record={repository:REPO,projectId:PROJECT_ID,releaseSha:sha,stageSha256:stage.stageSha256,
-  inventorySha256:stage.receipt.inventorySha256,deltaResultSha256:delta.resultSha256,
-  startedAt:new Date().toISOString()};
- writePrivateReceipt(intent,json({...record,schema:'sabora-h1-runtime-attempt/v1'}));
- const run=runH1DbaSql(context,sql);
- const good=!run.error&&run.status===0&&run.stdout.trim()==='sabora_h1_runtime_provision_verified';
- writePrivateReceipt(result,json({...record,schema:'sabora-h1-runtime-result/v1',
+ if(env.SABORA_S55_APPROVED_RUNTIME_STAGE_SHA256!==stage.stageSha256||
+  env.SABORA_S55_APPROVED_ROOT_AUTH_RESULT_SHA256!==prepared.resultSha256||
+  env.SABORA_S55_APPROVED_DELTA_RESULT_SHA256!==sha256(deltaBytes))stop('release_evidence_not_authorized');
+ return {sha,approvedDigest,bindingBytes,stage,prepared,deltaBytes};
+}
+
+export function verifyH1ReleaseEvidence(evidence,context){
+ const {sha,approvedDigest,bindingBytes,stage,prepared,deltaBytes}=evidence;
+ const delta=verifyExistingH1ProvisionEvidence(bindingBytes,{sha,approvedDigest,stage,prepared,deltaBytes,context});
+ return {repository:REPO,projectId:PROJECT_ID,releaseSha:sha,evidenceSourceSha:H1_EVIDENCE_SOURCE_SHA,
+  evidenceBindingSha256:approvedDigest,rootAuthResultSha256:prepared.resultSha256,rootSubjectId:prepared.subjectId,
+  stageSha256:stage.stageSha256,inventorySha256:stage.receipt.inventorySha256,deltaResultSha256:delta.resultSha256};
+}
+
+export function verifyH1ProvisionResult(provision,transition,actualDigest,approvedDigest){
+ if(!digest(approvedDigest)||actualDigest!==approvedDigest||provision?.schema!=='sabora-h1-runtime-result/v1'||
+  provision.status!=='catalog-verified'||provision.addedLogins!==9||provision.addedSigningKeys!==6||
+  Object.entries(transition).some(([field,value])=>provision[field]!==value))stop('root_grant_provision_mismatch');
+}
+
+export function assertNoUncertainH1RootIssue(output){
+ const paths=readdirSync(output).filter(name=>/^h1-root-issue-[a-f0-9]{40}-[a-f0-9-]{36}$/.test(name));
+ for(const name of paths){
+  const path=join(output,name);
+  dir(path);
+  const intentPath=join(path,'intent.json'),issuedPath=join(path,'issued.json');
+  if(!lstatSync(intentPath,{throwIfNoEntry:false})||!lstatSync(issuedPath,{throwIfNoEntry:false}))
+   stop('root_grant_unknown_or_rejected');
+  const intent=JSON.parse(get(intentPath)),issued=JSON.parse(get(issuedPath));
+  if(intent?.schema!=='sabora-root-grant-intent/v1'||issued?.schema!=='sabora-root-grant-issued/v1'||
+   !validUuid(intent.grantId)||!validUuid(intent.subjectId)||!validUuid(intent.requestId)||
+   name!=='h1-root-issue-'+intent.releaseSha+'-'+intent.requestId||
+   Object.keys(intent).some(field=>field!=='schema'&&intent[field]!==issued[field]))
+   stop('root_grant_unknown_or_rejected');
+ }
+}
+
+const provisionPath=(output,kind,sha)=>join(output,'h1-runtime-'+kind+'-'+sha+'.json');
+function assertNoH1ProvisionAttempt(output,releaseSha,evidenceSourceSha){
+ if(![releaseSha,evidenceSourceSha].every(s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s)))stop('release_sha_required');
+ if(readdirSync(output).some(name=>/^h1-runtime-(intent|result)-[a-f0-9]{40}\.json$/.test(name)))
+  stop('previous_attempt_reconcile_no_retry');
+}
+export function executeH1ProvisionOnce({output,record,stdin,execute}){
+ const {releaseSha,evidenceSourceSha}=record;
+ assertNoH1ProvisionAttempt(output,releaseSha,evidenceSourceSha);
+ writePrivateReceipt(provisionPath(output,'intent',releaseSha),json({...record,schema:'sabora-h1-runtime-attempt/v1'}));
+ let run;
+ try{run=execute(stdin);}catch{/* Treat an interrupted transport as unknown. */}
+ const good=!run?.error&&run?.status===0&&run.stdout?.trim()==='sabora_h1_runtime_provision_verified';
+ writePrivateReceipt(provisionPath(output,'result',releaseSha),json({...record,schema:'sabora-h1-runtime-result/v1',
   completedAt:new Date().toISOString(),status:good?'catalog-verified':'unknown-stop-reconcile',
   addedLogins:good?9:null,addedSigningKeys:good?6:null,runtimeHmacValidated:false,operationalGo:false}));
  if(!good)stop('result_unknown_reconcile_no_retry');
+}
+
+function provision(root,env){
+ const sha=checkout(root,env),output=env.SABORA_S46_OUTPUT_DIR;
+ assertH1DeltaApproval(env,sha,'explicit-first-test-h1-runtime-provision');
+ assertNoH1ProvisionAttempt(output,sha,H1_EVIDENCE_SOURCE_SHA);
+ if(env.SABORA_S55_SECRET_LOG_CUSTODY!=='verified-by-authorized-operator')
+  stop('private_stage_or_log_custody_not_authorized');
+ const evidence=readH1ReleaseEvidence(output,sha,env);
+ const {stage}=evidence;
+ verifyH1DeltaSqlFiles(root);
+ const context=prepareH1DbaContext(root,env,'explicit-first-test-h1-runtime-provision');
+ const transition=verifyH1ReleaseEvidence(evidence,context);
+ // The existing DBA runner sends this stream only through private stdin.
+ const plan=buildH1RuntimeProvisionPlan(stage.inventory,
+  Object.fromEntries(h1SqlSecretRefs(stage.inventory).map(ref=>[ref,stage.secrets[ref]])));
+ plan.before=hostedH1SessionGuard(context.expected.databaseIdentitySha256)+plan.before;
+ const record={...transition,startedAt:new Date().toISOString()};
+ executeH1ProvisionOnce({output,record,stdin:renderH1RuntimeProvisionStdin(plan),execute:stdin=>runH1DbaSql(context,stdin)});
  process.stdout.write('sabora_h1_runtime_provision_verified:not_installed\n');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

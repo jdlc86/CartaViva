@@ -1,5 +1,4 @@
-// Pure offline preparation. No connection, secret generation, output or authority.
-// Only the existing authorized Sabora DBA may execute the resulting private SQL.
+// Offline preparation. Only the authorized Sabora DBA may use the private stream.
 import {describeM2RuntimeSqlSlots} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
 import {CV005_BOOTSTRAP_GRANT} from '../../apps/api/src/order-operations-identity-preflight.mjs';
 import {STAFF_DIRECTORY_READ_ROUTINE} from '../../apps/api/src/staff-directory-identity-preflight.mjs';
@@ -8,7 +7,7 @@ import {buildMigrationManifest} from '../ci/migration-manifest.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
 import {sha256} from './sabora-release-protected-store.mjs';
 import {fileURLToPath} from 'node:url';
-import {randomBytes,createECDH} from 'node:crypto';
+import {createECDH,createHash,createHmac,pbkdf2Sync,randomBytes} from 'node:crypto';
 import {normalizeStaffInviteeEmail} from '../../apps/api/src/staff-lifecycle-capability.mjs';
 import {isUnsafeProductionSecret} from '../../apps/api/src/production-secret-policy.mjs';
 const fail=()=>{throw Error('sabora_h1_runtime_provision_invalid');};
@@ -104,10 +103,90 @@ export function h1SqlSecretRefs(inventory){
 }
 const sqlText=v=>"'"+v.replaceAll("'","''")+"'";
 const jsonSql=v=>"pg_catalog.convert_from(pg_catalog.decode("+sqlText(Buffer.from(JSON.stringify(v)).toString('base64'))+",'base64'),'UTF8')::jsonb";
-// Caller supplies the private values by exact reference. Never write or log
-// the rendered SQL in a public channel. All 9 LOGINs and 6 HMAC rows are one
-// transaction, with no pre-existing LOGIN overwrite and no runtime ownership.
-export function buildH1RuntimeProvisionSql(inventory,secrets,now=Date.now()){
+
+export function createH1ScramVerifier(password){
+ if(!keyMaterial(password))fail();
+ // Existing base64url passwords are unchanged by SASLprep.
+ const salt=randomBytes(16),iterations=4096;
+ const salted=pbkdf2Sync(password,salt,iterations,32,'sha256');
+ const client=createHmac('sha256',salted).update('Client Key').digest();
+ const stored=createHash('sha256').update(client).digest('base64');
+ const server=createHmac('sha256',salted).update('Server Key').digest('base64');
+ salted.fill(0);client.fill(0);
+ return 'SCRAM-SHA-256$'+iterations+':'+salt.toString('base64')+'$'+stored+':'+server;
+}
+
+// Inspect the effective session without reducing audit or server logging.
+// PostgreSQL 17 CSV/JSON can emit CONTEXT even at TERSE. The audited nested
+// ALTER ROLE must never reach such a sink or a nested statement collector.
+const logGuard=`DO $s55_logging$ BEGIN
+ IF pg_catalog.current_setting('log_statement') NOT IN ('ddl','mod','all')
+ OR pg_catalog.current_setting('log_min_messages') NOT IN ('warning','error')
+ OR pg_catalog.current_setting('log_destination') <> 'stderr'
+ OR pg_catalog.current_setting('log_error_verbosity') <> 'terse'
+ OR pg_catalog.current_setting('log_parameter_max_length') <> '0'
+ OR pg_catalog.current_setting('log_parameter_max_length_on_error') <> '0'
+ OR pg_catalog.current_setting('debug_print_parse') <> 'off'
+ OR pg_catalog.current_setting('debug_print_rewritten') <> 'off'
+ OR pg_catalog.current_setting('debug_print_plan') <> 'off'
+ OR coalesce(nullif(pg_catalog.current_setting('pgaudit.log',true),''),'none') <> 'none'
+ OR coalesce(pg_catalog.current_setting('pgaudit.role',true),'') <> ''
+ OR coalesce(nullif(pg_catalog.current_setting('pg_stat_statements.track',true),''),'none') NOT IN ('none','top')
+ OR coalesce(nullif(pg_catalog.current_setting('auto_explain.log_min_duration',true),''),'-1') <> '-1'
+ THEN RAISE EXCEPTION 'sabora_h1_provision_log_policy_denied'; END IF;
+END; $s55_logging$;`;
+
+const temporaryWriters=`CREATE PROCEDURE pg_temp.sabora_h1_set_password(target name, verifier text)
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $s55_password$
+BEGIN
+ IF target IS NULL OR target NOT IN (${H1_RUNTIME_ROLES.map(({login})=>sqlText(login)).join(',')})
+ OR verifier IS NULL OR verifier !~ '^SCRAM-SHA-256[$]4096:[A-Za-z0-9+/]{22}==[$][A-Za-z0-9+/]{43}=:[A-Za-z0-9+/]{43}=$'
+ THEN RAISE EXCEPTION 'sabora_h1_password_input_denied'; END IF;
+ BEGIN
+  EXECUTE pg_catalog.format('ALTER ROLE %I PASSWORD %L',target,verifier);
+ EXCEPTION WHEN OTHERS OR query_canceled OR assert_failure THEN
+  RAISE EXCEPTION 'sabora_h1_password_write_failed';
+ END;
+ RAISE LOG 'sabora_h1_password_written:%',target;
+END;
+$s55_password$;
+CREATE PROCEDURE pg_temp.sabora_h1_store_signer(signer text,key_hex text,expires timestamptz,purpose text)
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $s55_signer$
+BEGIN
+ IF signer IS NULL OR signer !~ '^[A-Za-z0-9_-]{8,64}$' OR key_hex IS NULL OR
+  key_hex !~ '^([0-9a-f]{64}|[0-9a-f]{86})$' OR expires IS NULL OR expires<=clock_timestamp()
+ THEN RAISE EXCEPTION 'sabora_h1_signer_input_denied'; END IF;
+ BEGIN
+  IF purpose IS NULL THEN
+   INSERT INTO sabora.staff_lifecycle_signing_keys(key_id,hmac_key,not_before,expires_at)
+    VALUES(signer,pg_catalog.decode(key_hex,'hex'),clock_timestamp(),expires);
+  ELSE
+   INSERT INTO sabora.root_recovery_keys_candidate(key_id,hmac_key,expires_at,purpose)
+    VALUES(signer,pg_catalog.decode(key_hex,'hex'),expires,purpose);
+  END IF;
+ EXCEPTION WHEN OTHERS OR query_canceled OR assert_failure THEN
+  RAISE EXCEPTION 'sabora_h1_signer_write_failed';
+ END;
+ RAISE LOG 'sabora_h1_signer_written:%',signer;
+END;
+$s55_signer$;
+REVOKE ALL ON PROCEDURE pg_temp.sabora_h1_set_password(name,text),
+ pg_temp.sabora_h1_store_signer(text,text,timestamptz,text) FROM PUBLIC,anon,authenticated,service_role;`;
+
+// psql 17 consumes the meta-command locally and sends its argument via Bind.
+// The only allowed characters cannot terminate the psql token or execute a command.
+export function renderH1RuntimeProvisionStdin({before,bindings,after}){
+ const calls=bindings.map(({sql,value})=>{
+  if(typeof value!=='string'||!/^[A-Za-z0-9+/$=:-]+$/.test(value))fail();
+  return sql+"\n\\bind '"+value+"' \\g";
+ });
+ return [String.raw`\set VERBOSITY terse
+\set SHOW_CONTEXT never`,before,...calls,after].join('\n');
+}
+
+// Exact stage credentials in memory only. Static SQL and private Bind values
+// are separate. All 9 LOGINs and 6 HMAC rows commit together.
+export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now()){
  if(inventory?.project!=='sabora'||inventory.genesisFictitiousOnly!==true||!validSlots(inventory.slots,fullPaths)||
   !newSlots.every(s=>{const x=inventory.slots.find(r=>r.slot===s.slot);return x.login===s.login&&x.role===s.role&&x.passwordRef===s.passwordRef;})||
   typeof inventory.validUntil!=='string'||!Number.isFinite(Date.parse(inventory.validUntil))||
@@ -120,18 +199,19 @@ export function buildH1RuntimeProvisionSql(inventory,secrets,now=Date.now()){
  if(new Set(refs).size!==refs.length||!exact(secrets,refs)||refs.some(r=>!keyMaterial(secrets[r]))||
   new Set(Object.values(secrets)).size!==refs.length)fail();
  const owners=[...new Set(H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(r=>r[1])))];
- const create=newSlots.map(s=>'CREATE ROLE '+s.login+' LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '+sqlText(secrets[s.passwordRef])+';').join('\n');
+ const create=newSlots.map(s=>'CREATE ROLE '+s.login+' LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;').join('\n');
+ const passwords=newSlots.map(s=>({sql:'CALL pg_temp.sabora_h1_set_password('+sqlText(s.login)+', $1::text)',
+  value:createH1ScramVerifier(secrets[s.passwordRef])}));
  const grants=H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(([signature])=>'GRANT EXECUTE ON FUNCTION '+signature+' TO '+s.login+';')).join('\n');
  const keys=signers.map(([name,s])=>{
   const bytes=Buffer.from(secrets[s.secretRef],name==='directory'?'utf8':'base64url');
-  const keySql="pg_catalog.decode("+sqlText(bytes.toString('hex'))+",'hex')";
   const expiry=sqlText(inventory.validUntil)+'::timestamptz';
-  if(name==='recoveryControl'||name==='recoveryWorker')
-   return 'INSERT INTO sabora.root_recovery_keys_candidate(key_id,hmac_key,expires_at,purpose) VALUES ('+
-    [sqlText(s.keyId),keySql,expiry,sqlText(name==='recoveryWorker'?'mail_worker':'control')].join(',')+');';
-  return 'INSERT INTO sabora.staff_lifecycle_signing_keys(key_id,hmac_key,not_before,expires_at) VALUES ('+
-   [sqlText(s.keyId),keySql,'clock_timestamp()',expiry].join(',')+');';
- }).join('\n');
+  const purpose={recoveryWorker:"'mail_worker'",recoveryControl:"'control'"}[name]??'NULL';
+  const bind={sql:'CALL pg_temp.sabora_h1_store_signer('+[sqlText(s.keyId),'$1::text',expiry,purpose].join(',')+')',
+   value:bytes.toString('hex')};
+  bytes.fill(0);
+  return bind;
+ });
  const checks=H1_RUNTIME_ROLES.map(s=>`DO $s55_role$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname='${s.login}'
   AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
@@ -160,7 +240,7 @@ export function buildH1RuntimeProvisionSql(inventory,secrets,now=Date.now()){
      AND NOT has_function_privilege(r.oid,p.oid,'EXECUTE WITH GRANT OPTION'))`).join('\n  ')})
  THEN RAISE EXCEPTION 'sabora_h1_runtime_role_rejected'; END IF;
 END; $s55_role$;`).join('\n');
- return `BEGIN;
+ const before=`BEGIN;
 DO $s55_provision$ BEGIN
  IF NOT pg_catalog.pg_try_advisory_xact_lock(513046,1)
  OR current_user<>session_user OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r
@@ -175,16 +255,21 @@ DO $s55_provision$ BEGIN
   IS DISTINCT FROM ${jsonSql(H1_DELTA_LEDGER)}
  THEN RAISE EXCEPTION 'sabora_h1_runtime_provision_preflight'; END IF;
 END; $s55_provision$;
+${logGuard}
 ${create}
 GRANT USAGE ON SCHEMA sabora TO ${newSlots.map(s=>s.login).join(',')};
 ${owners.map(o=>'GRANT '+o+' TO CURRENT_USER WITH SET TRUE, INHERIT TRUE;').join('\n')}
 ${grants}
 ${owners.map(o=>'REVOKE '+o+' FROM CURRENT_USER GRANTED BY CURRENT_USER;').join('\n')}
-${keys}
+${temporaryWriters}
+`;
+ const after=`DROP PROCEDURE pg_temp.sabora_h1_set_password(name,text);
+DROP PROCEDURE pg_temp.sabora_h1_store_signer(text,text,timestamptz,text);
 ${checks}
 COMMIT;
 SELECT 'sabora_h1_runtime_provision_verified';
 `;
+ return {before,bindings:[...passwords,...keys],after};
 }
 
 const localNames=['emailHash','factor','enrollmentCookie','rootRecoveryCookie','rootRecoveryTicket','staffRecoveryCookie','staffRecoveryTicket'];

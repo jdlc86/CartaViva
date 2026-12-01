@@ -78,6 +78,17 @@ test('recovery exercises representative load, lock timeout, corrupt input and ta
 const providerCompat=readFileSync(new URL('./supabase-nonsuperuser-migration-smoke.sh',import.meta.url),'utf8');
 const providerWorkflow=readFileSync(new URL('../../.github/workflows/supabase-nonsuperuser-compatibility.yml',import.meta.url),'utf8');
 
+test('both PR and main pushes rerun the PG17 rehearsal on H1 inputs',()=>{
+ for(const event of ['pull_request','push']){
+  const paths=providerWorkflow.match(new RegExp('^  '+event+':\\r?\\n((?: {4,}[^\\r\\n]+\\r?\\n)+)','m'))?.[1];
+  assert.ok(paths);
+  for(const entry of ['scripts/ops/sabora-s55-h1-*.mjs','scripts/ops/sabora-release-sql-*.mjs',
+   'scripts/ops/sabora-s55-root-bootstrap.mjs','apps/api/src/m2-runtime-identity-inventory.mjs',
+   'docs/security/sql-candidates/**','tests/sabora-h1-runtime-private.test.mjs','tests/sabora-release-h1-delta.test.mjs'])
+   assert.ok(paths.includes("'"+entry+"'"),event+' must include '+entry);
+ }
+});
+
 test('Option A owner admission is fail-closed, ledger-aware and wired to the provider rehearsal',()=>{
  for(const required of [
   "to_regnamespace('sabora_migration_meta')",

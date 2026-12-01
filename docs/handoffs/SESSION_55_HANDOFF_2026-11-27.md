@@ -265,3 +265,16 @@ El propietario aprueba la secuencia de arranque inicial de ROOT desde Auth vací
 ## S55-29 — Candidato R3 de arranque ROOT (29-11-2026)
 
 El canal privado S46/S55 prepara y acredita el UUID de Auth antes del stage y emite la concesión tras comprobar Gestión publicada. La primera passkey se registra en `/#alta-root` con sesión limitada. Su recibo durable y una autenticación fresca permiten el consumo atómico, y un registro no confirmado deja bloqueo durable. Se reutilizan la autoridad DBA, el perfil completo V2 y el ensayo ROOT/primer ADMIN/titularidad. Genesis y los 14 SQL anteriores conservan sus bytes. Quedan diferidas las comprobaciones de proveedores alojados y dispositivos físicos al ensayo autorizado. [Evidencia, custodia y dictamen R3](../reviews/SABORA_S55_H1_DELTA_V2_ADMISSION_2026-11-28.md#r3--arranque-inicial-de-root-desde-auth-vacío-29-11-2026).
+
+## S55-38 — R4, conciliación de solo lectura y dictamen DBA (30-11-2026)
+
+El SHA operativo `b986008e85cc551055a88e33ffbc8d8e217d4923` coincide con main y tiene CI y plan V2 aprobados. Se cotejaron los 15 SQL y el digest original de genesis. La lectura de RESTAURANTE confirma 103 migraciones aplicadas una vez, 23 LOGIN Sabora, un sujeto Auth, cero personal y cero titulares. Delta y provisión siguen NOT RUN. El operador S51 conserva el stage preparado y el siguiente paso es aplicar el delta por el procedimiento autorizado tras acreditar una nueva ventana de exclusión. La provisión requiere además custodia efectiva de logs o aprobación de la adaptación propuesta. Dictamen DBA y despliegue NO-GO. [Acta única R4 en el PR #92](https://github.com/jdlc86/CartaViva/pull/92#issuecomment-7288359232).
+
+
+## S55-39 — Decisión de seguridad aprobada y encargo R5 (30-11-2026)
+
+Tras el [acta R4/S55-38](https://github.com/jdlc86/CartaViva/pull/92#issuecomment-7288359232), propietario aprueba la adaptación mínima de transporte de provisión: SCRAM en custodia, HMAC parametrizados, pruebas de logs/errores/telemetría sin apagar auditoría. [Decisión V2 §11](../architecture/SABORA_SIMPLIFIED_DEPLOYMENT_V2.md#11-decisión-s55--custodia-de-credenciales-en-la-provisión-h1) y [encargo R5](../assignments/CODEX_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md#r5--transporte-de-provisión-h1-sin-exposición-de-credenciales-30-11-2026). Código aún no implementado, pruebas NOT RUN. Delta separado pendiente de canal permitido y nueva ventana DBA con exclusión efectiva; no sortear bloqueo de herramienta. Stage 27 y sujeto ROOT preservados, transición futura de SHA requiere compatibilidad de recibos demostrada sin sobrescribirlos. Main sigue b986008e; documento candidato no release. Sin SQL, acceso a secretos, VPS, despliegue ni Fleetia en esta sesión. NO-GO operativo.
+
+## S55-40 — Candidato R5 de provisión privada (30-11-2026)
+
+El ejecutor usa verificadores SCRAM y HMAC en Bind bajo una política de sesión comprobada antes de enviar valores. Conserva auditoría, transacción, ACL, CV005, los 103 SQL genesis y 15 delta. El vínculo de provisión propuesto preserva los recibos R4 por SHA y requiere aprobación específica. El perfil efectivo del proveedor y su cobertura de logs siguen NOT RUN. [Informe único, evidencia y dictamen](../reviews/SABORA_S55_H1_PRIVATE_PROVISION_R5_2026-11-30.md).
