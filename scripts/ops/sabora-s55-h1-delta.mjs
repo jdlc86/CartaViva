@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildMigrationManifest} from '../ci/migration-manifest.mjs';
+import {matchesMigrationLedger,migrationSessionLockGuard,reviewedMigrationFrame,renderMigrationTransaction} from '../ci/sabora-migration-transaction.mjs';
 import {sha256} from './sabora-release-protected-store.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
 import {H1_DELTA_ENTRIES,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,matchesH1DeltaLedger,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
@@ -301,17 +302,8 @@ END; $s55_prefix$;
 function reviewedTransactions(root,{manifest=buildMigrationManifest(root),readSql=name=>readFileSync(join(root,'docs/security/sql-candidates',name))}={}){
  if(manifest.length!==103||sha256(stableStringify(manifest))!==GENESIS_MANIFEST_SHA256)stop('genesis_manifest_mismatch');
  const genesisRows=manifest.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
- const pieces=H1_DELTA_ENTRIES.map(entry=>{
-  const bytes=readSql(entry.name);
-  if(!Buffer.isBuffer(bytes)||bytes.length!==entry.bytes||sha256(bytes)!==entry.sha256)stop('reviewed_bytes_changed');
-  const sql=bytes.toString('utf8');
-  const begin=[...sql.matchAll(/^BEGIN;[ \t]*\r?$/gm)],end=[...sql.matchAll(/^COMMIT;[ \t]*\r?$/gm)];
-  const bare=x=>x.replace(/--[^\n]*(?:\n|$)/g,'').trim();
-  if(!Buffer.from(sql).equals(bytes)||/^\s*\\/m.test(sql)||begin.length!==1||end.length!==1||
-   begin[0].index>=end[0].index||bare(sql.slice(0,begin[0].index))||
-   bare(sql.slice(end[0].index+end[0][0].length)))stop('reviewed_transaction_shape');
-  return {sql,cut:begin[0].index+begin[0][0].length,commit:end[0].index,entry};
- });
+ const pieces=H1_DELTA_ENTRIES.map(entry=>({entry,
+  frame:reviewedMigrationFrame(entry,readSql(entry.name),{caseSensitive:true,reject:stop})}));
  return {genesisRows,pieces};
 }
 export function verifyH1DeltaSqlFiles(root){
@@ -335,7 +327,7 @@ export function planH1Delta(root,sha){
 export function reconcileH1DeltaLedger(root,{observedGenesis,observedDelta,attemptRecorded}){
  const {genesisRows}=reviewedTransactions(root);
  let state='inconsistent';
- if(stableStringify(observedGenesis)===stableStringify(genesisRows)){
+ if(matchesMigrationLedger(observedGenesis,genesisRows)){
   if(observedDelta===null)state=attemptRecorded?'uncertain-stop':'no-delta-observed';
   else if(matchesH1DeltaLedger(observedDelta,{allowPrefix:true}))
    state=observedDelta.length===H1_DELTA_LEDGER.length?'complete-verify-existing-receipt':'partial-stop';
@@ -347,16 +339,17 @@ export function reconcileH1DeltaLedger(root,{observedGenesis,observedDelta,attem
 export function buildH1DeltaSql(root,{admission,...options}={}){
  const initialGuard=loginAdmissionSql(admission);
  const {genesisRows,pieces}=reviewedTransactions(root,options);
- const transactions=pieces.map(({sql,cut,commit,entry},index)=>{
+ const transactions=pieces.map(({frame,entry},index)=>{
   const insert=`INSERT INTO ${table}(ordinal,name,sha256) VALUES (${entry.ordinal},'${entry.name}','${entry.sha256}');\n`;
-  return sql.slice(0,cut)+'\n'+(index===0?createLedger:'')+checkPrefix(index)+
-   sql.slice(cut,commit)+'\n'+H1_DELTA_CV005_SQL+privateTableBoundary(entry.ordinal)+
-   catalogBoundary(entry.ordinal)+insert+checkPrefix(index+1)+sql.slice(commit)+'\n'+H1_DELTA_CV005_SQL;
+  return renderMigrationTransaction(frame,{beginGuard:(index===0?createLedger:'')+checkPrefix(index),
+   commitGuard:H1_DELTA_CV005_SQL+privateTableBoundary(entry.ordinal)+
+    catalogBoundary(entry.ordinal)+insert+checkPrefix(index+1),
+   afterCommit:H1_DELTA_CV005_SQL});
  });
  // Keep every original transaction and record its exact bytes within it.
  // No automatic retry: a partial ledger requires explicit reconciliation.
  return `DO $s55_lock$ BEGIN
- IF NOT pg_catalog.pg_try_advisory_lock(513046,1) THEN RAISE EXCEPTION 'sabora_h1_delta_concurrent'; END IF;
+ ${migrationSessionLockGuard('sabora_h1_delta_concurrent')}
  IF pg_catalog.to_regclass('${table}') IS NOT NULL THEN RAISE EXCEPTION 'sabora_h1_delta_already_started'; END IF;
 END; $s55_lock$;\n`+guard(genesisRows)+initialGuard+H1_DELTA_CV005_SQL+transactions.join('\n')+guard(genesisRows)+
  checkPrefix(H1_DELTA_ENTRIES.length)+H1_DELTA_CATALOG_SQL+`SELECT 'sabora_h1_delta_ledger:' || (${ledgerSelect})::text;

@@ -1,13 +1,12 @@
 // Shared SQL construction, not a database connection. Only the reviewed chain
 // is selectable via the CLI. Production admission remains a separate boundary.
-import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildMigrationManifest} from './migration-manifest.mjs';
 import {validateMigrationAudit} from './migration-audit.mjs';
+import {reviewedMigrationFrame,renderMigrationTransaction} from './sabora-migration-transaction.mjs';
 const stop=()=>{throw Error('sabora_atomic_migration_invalid');};
-const digest=x=>createHash('sha256').update(x).digest('hex');
 export const LEDGER_SQL=String.raw`CREATE SCHEMA sabora_migration_meta;
 REVOKE ALL ON SCHEMA sabora_migration_meta FROM PUBLIC, anon, authenticated;
 CREATE TABLE sabora_migration_meta.applied_migrations(
@@ -69,24 +68,16 @@ END;
 $s51_cv005$;
 `;
 export function renderAtomicMigration(entry,bytes,{first=false,firstGuard=''}={}){
- if(!entry||!Buffer.isBuffer(bytes)||!/^(\d{14})_[A-Za-z0-9_-]+\.sql$/.test(entry.name)||
-  entry.version!==entry.name.slice(0,14)||entry.bytes!==bytes.length||
-  entry.sha256!==digest(bytes))stop();
- const sql=bytes.toString('utf8');
- if(!Buffer.from(sql,'utf8').equals(bytes)||/^\s*\\/m.test(sql)||/^SET\s+CONSTRAINTS\b/im.test(sql))stop();
- const begins=[...sql.matchAll(/^BEGIN;[ \t]*\r?$/gim)];
- const commits=[...sql.matchAll(/^COMMIT;[ \t]*\r?$/gim)];
- if(begins.length!==1||commits.length!==1||begins[0].index>=commits[0].index)stop();
- const withoutComments=x=>x.replace(/--[^\n]*(?:\n|$)/g,'').trim();
- if(withoutComments(sql.slice(0,begins[0].index))||
-    withoutComments(sql.slice(commits[0].index+commits[0][0].length)))stop();
- const endBegin=begins[0].index+begins[0][0].length;
+ if(!entry||typeof entry.name!=='string'||!/^\d{14}_[A-Za-z0-9_-]+\.sql$/.test(entry.name)||
+  entry.version!==entry.name.slice(0,14))stop();
+ const frame=reviewedMigrationFrame(entry,bytes,{reject:stop});
+ if(/^SET\s+CONSTRAINTS\b/im.test(frame.sql))stop();
  // Both schema genesis (if first) and ledger insertion are in the migration's
  // own transaction. A deferred constraint failure at COMMIT rolls back both.
  const insert="INSERT INTO sabora_migration_meta.applied_migrations(version,name,sha256) VALUES ('"+
   entry.version+"','"+entry.name+"','"+entry.sha256+"');\n";
- return sql.slice(0,endBegin)+'\n'+(first?firstGuard+LEDGER_SQL:'')+
-  sql.slice(endBegin,commits[0].index)+'\n'+CV005_CHECK_SQL+insert+sql.slice(commits[0].index)+'\n';
+ return renderMigrationTransaction(frame,{beginGuard:first?firstGuard+LEDGER_SQL:'',
+  commitGuard:CV005_CHECK_SQL+insert});
 }
 export function buildReviewedMigrationSql(root,only,{firstGuard='',manifest=buildMigrationManifest(root),
  readSql=path=>readFileSync(join(root,path))}={}){

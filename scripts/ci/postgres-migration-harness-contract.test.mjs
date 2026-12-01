@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildMigrationAudit} from './migration-audit.mjs';
+import {buildMigrationManifest} from './migration-manifest.mjs';
+import {CV005_CHECK_SQL,renderAtomicMigration} from './sabora-s46-atomic-migration.mjs';
 
 const auditedNames=()=>buildMigrationAudit(fileURLToPath(new URL('../..',import.meta.url)))
  .migrations.map(item=>item.name);
@@ -255,6 +257,7 @@ test('broad legacy SQL REVOKEs use a scoped temporary owner-membership fence',()
 
 test('all 55 provider-adapted versions preserve one transaction and restore installer owner roles',()=>{
  const folder=new URL('../../supabase/migrations/',import.meta.url);
+ const entries=buildMigrationManifest(fileURLToPath(new URL('../..',import.meta.url)));
  const files=readdirSync(folder).filter(x=>/^\d{14}_[\w-]+\.sql$/.test(x)).sort();
  assertAuditedChain(files);
  let protectedCount=0;
@@ -275,9 +278,15 @@ test('all 55 provider-adapted versions preserve one transaction and restore inst
   assert.ok(sql.indexOf('DO $cv005_early_owner_release$')<sql.lastIndexOf('COMMIT;'),name);
  }
  assert.equal(protectedCount,55,'reviewed provider-adapted chain including economic reconciliation');
- const atomicBuilder=readFileSync(new URL('./sabora-s46-atomic-migration.mjs',import.meta.url),'utf8');
- assert.match(atomicBuilder,/sabora_s51_unsafe_membership/);
- assert.match(atomicBuilder,/\+CV005_CHECK_SQL\+insert\+sql\.slice\(commits\[0\]\.index\)/, 'membership validation must run before each original COMMIT and ledger insertion');
+ assert.match(CV005_CHECK_SQL,/sabora_s51_unsafe_membership/);
+ for(const entry of entries){
+  const generated=renderAtomicMigration(entry,readFileSync(new URL(entry.name,folder)));
+  const guard=generated.indexOf(CV005_CHECK_SQL);
+  const ledger=generated.indexOf('INSERT INTO sabora_migration_meta.applied_migrations(');
+  const begin=generated.search(/^BEGIN;[ \t]*\r?$/im);
+  const commit=generated.search(/^COMMIT;[ \t]*\r?$/im);
+  assert.ok(begin>=0&&guard>begin&&guard+CV005_CHECK_SQL.length===ledger&&ledger<commit,entry.name);
+ }
  assert.match(providerCompat,/sabora_s51_membership_failure_rolled_back/, 'real rejected membership and rollback required');
  assert.match(providerCompat,/rolname <> current_user/, 'fixture DBA must not be mistaken for runtime owner');
  assert.match(providerCompat,/scope_matrix/, 'inspect all browser/DBA privilege facts');
