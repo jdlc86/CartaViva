@@ -10,6 +10,7 @@ import {stableStringify} from '../ci/sabora-release-governor.mjs';
 import {H1_DELTA_ENTRIES,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
 import {verifyGenesisSqlResult} from './sabora-release-sql-genesis.mjs';
 import {assertSaboraExecutor,validateTransport,loadPrivateFile,writePrivateReceipt,runReviewedGit,PROJECT_ID,REPO} from '../ci/sabora-s46-dba-readonly.mjs';
+import {describeHistoricalS51SqlContract} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
 import {H1_EVIDENCE_SOURCE_SHA,readH1Cv005Admission} from './sabora-s55-h1-cv005-admission.mjs';
 const stop=reason=>{throw Error('sabora_h1_delta_stop:'+reason);};
 const jsonSql=value=>"pg_catalog.convert_from(pg_catalog.decode('"+Buffer.from(JSON.stringify(value),'utf8').toString('base64')+"','base64'),'UTF8')::jsonb";
@@ -68,6 +69,7 @@ const NOLOGIN_ROLES=[
  'sabora_staff_custody_fn_owner','sabora_staff_custody_reader_fn_owner','sabora_staff_enrollment_fn_owner',
  'sabora_staff_invitation_dispatch_fn_owner','sabora_floor_push_fn_owner'
 ];
+const HISTORICAL_CAPABILITIES=describeHistoricalS51SqlContract().filter(s=>s.poolPath!=='staff.pool').map(s=>s.capabilityRole);
 function loginAdmissionSql({logins,grantor,capabilities}={}){
  if(!Array.isArray(logins)||logins.length!==23||new Set(logins).size!==23||
   logins.some(name=>typeof name!=='string'||!/^sabora_[a-z0-9_]{1,56}$/.test(name)||
@@ -75,7 +77,7 @@ function loginAdmissionSql({logins,grantor,capabilities}={}){
   !Array.isArray(capabilities)||capabilities.length!==22||
   new Set(capabilities.map(s=>s?.login)).size!==22||new Set(capabilities.map(s=>s?.role)).size!==22||
   capabilities.some(s=>!s||Object.keys(s).sort().join(',')!=='login,role'||!logins.includes(s.login)||
-   !NOLOGIN_ROLES.includes(s.role)||s.role.endsWith('_owner')||s.role==='sabora_staff_reader')||
+   !HISTORICAL_CAPABILITIES.includes(s.role)||!NOLOGIN_ROLES.includes(s.role))||
   grantor?.oid!==10||typeof grantor.name!=='string'||!/^[a-z][a-z0-9_]{0,62}$/.test(grantor.name))
   stop('cv005_admission_evidence_required');
  return `CREATE TEMP TABLE sabora_h1_cv005_policy ON COMMIT PRESERVE ROWS AS SELECT

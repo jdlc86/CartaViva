@@ -1,5 +1,5 @@
 import {join} from 'node:path';
-import {describeOperationalSqlContract} from '../../apps/api/src/operational-activation-manifest.mjs';
+import {describeHistoricalS51SqlContract} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
 import {loadPrivateFile,PROJECT_ID,REPO} from '../ci/sabora-s46-dba-readonly.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
 import {exactKeys,sha256} from './sabora-release-protected-store.mjs';
@@ -11,7 +11,7 @@ const databaseRole=/^[a-z][a-z0-9_]{0,62}$/;
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 const digestOf=v=>typeof v==='string'?sha256(v):null;
 const parse=text=>{try{return JSON.parse(text);}catch{fail();}};
-const slots=describeOperationalSqlContract({ownership:true,communications:true,waiterCalls:true}).slots;
+const slots=describeHistoricalS51SqlContract();
 
 export function historicalH1Logins(inventory){
  const entries=inventory?.slots;

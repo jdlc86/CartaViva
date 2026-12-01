@@ -1,6 +1,6 @@
 import {X509Certificate} from 'node:crypto';
 import {isIP} from 'node:net';
-import {describeM2RuntimeSqlSlots} from './m2-runtime-identity-inventory.mjs';
+import {describeM2RuntimeSqlSlots,M2_SQL_CAPABILITY_META} from './m2-runtime-identity-inventory.mjs';
 import {isUnsafeProductionSecret} from './production-secret-policy.mjs';
 import {createSupabaseJwksProvider} from './jwks.mjs';
 import {createOrderOperationCapabilityIssuer} from './order-operation-capability.mjs';
@@ -55,32 +55,7 @@ const IDENTITY_LOGINS=Object.freeze({
 });
 
 const META=Object.freeze({
- 'customer.catalogReaderPool':['sabora_catalog_reader','catalog_read'],
- 'customer.registrationPool':['sabora_customer_registration_runtime','customer_registration'],
- 'customer.sessionPool':['sabora_customer_session_runtime','customer_session'],
- 'customer.flowPool':['sabora_customer_flow_runtime','customer_flow'],
- 'tableChange.customerPool':['sabora_f12_customer_runtime','table_change_customer'],
- 'tableChange.operationsPool':['sabora_f12_operations_runtime','table_change_staff'],
- 'tableChange.confirmationPool':['sabora_b3_confirmation_runtime','order_confirmation'],
- 'tableChange.h6ReadPool':['sabora_b3_h6_reader_runtime','customer_economic_read'],
- 'tableChange.pendingPool':['sabora_f12_pending_reader_runtime','pending_table_change_read'],
- 'staff.pool':['sabora_staff_reader','staff_membership_read'],
- 'staff.directory.pool':['sabora_staff_directory_reader','staff_directory_read'],
- 'staff.revocation.pool':['sabora_staff_lifecycle_writer','staff_lifecycle_revocation'],
- 'h4.operationsPool':['sabora_b3_h4_transition_runtime','kitchen_waiter_operations'],
- 'h6.customerPool':['sabora_h6_customer_runtime','h6_customer_economic'],
- 'h6.providerPool':['sabora_h6_provider_runtime','payment_provider_ledger'],
- 'h6.operationsPool':['sabora_h6_operations_runtime','h6_staff_operations'],
- 'h6.closePool':['sabora_h6_account_close_runtime','account_close'],
- 'h6.eventPool':['sabora_m2_customer_event_runtime','customer_event_read'],
- 'management.tablesPool':['sabora_m3_tables_runtime','management_tables'],
- 'management.catalogPool':['sabora_m3_catalog_runtime','management_catalog_finance'],
- 'management.ownership.pool':['sabora_ownership_runtime','admin_ownership_governance'],
- 'management.communications.adminPool':['sabora_m5_comms_admin_runtime','communications_admin'],
- 'management.communications.publicPool':['sabora_m5_comms_public_runtime','communications_public'],
- 'waiterCalls.customerPool':['sabora_waiter_call_customer_runtime','waiter_call_customer'],
- 'waiterCalls.staffPool':['sabora_waiter_call_staff_runtime','waiter_call_staff'],
- 'floorPush.pool':['sabora_floor_push_login','floor_push'],
+ ...M2_SQL_CAPABILITY_META,
  ...Object.fromEntries(Object.entries(IDENTITY_LOGINS).map(([path,login])=>[path,[login,login.slice(7,-6)]]))
 });
 const NOTIFIERS=Object.freeze([

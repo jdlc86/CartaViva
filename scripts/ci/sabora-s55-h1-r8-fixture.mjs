@@ -1,4 +1,4 @@
-import {describeOperationalSqlContract} from '../../apps/api/src/operational-activation-manifest.mjs';
+import {describeHistoricalS51SqlContract} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
 import {PROJECT_ID,REPO} from './sabora-s46-dba-readonly.mjs';
 import {H1_EVIDENCE_SOURCE_SHA,verifyH1Cv005Admission} from '../ops/sabora-s55-h1-cv005-admission.mjs';
 import {sha256} from '../ops/sabora-release-protected-store.mjs';
@@ -14,7 +14,7 @@ export const fixtureGenesis={
 };
 export const fixtureBaseInventory={
  schema:'sabora-runtime-provision-inventory/v1',project:'sabora',genesisFictitiousOnly:true,keyId:'ci_base_key',
- slots:describeOperationalSqlContract({ownership:true,communications:true,waiterCalls:true}).slots.map(({poolPath,capabilityRole},index)=>({
+ slots:describeHistoricalS51SqlContract().map(({poolPath,capabilityRole},index)=>({
   slot:poolPath,role:capabilityRole,login:poolPath==='staff.pool'?'sabora_ci_s51_staff_login':'sabora_ci_s51_slot_'+index,
   passwordRef:'sql_password_'+String(index).padStart(2,'0')
  }))
