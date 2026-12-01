@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {buildMigrationManifest} from '../ci/migration-manifest.mjs';
 import {sha256} from './sabora-release-protected-store.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
-import {H1_DELTA_ENTRIES,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
+import {H1_DELTA_ENTRIES,H1_DELTA_LEDGER,H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,matchesH1DeltaLedger,verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
 import {verifyGenesisSqlResult} from './sabora-release-sql-genesis.mjs';
 import {assertSaboraExecutor,validateTransport,loadPrivateFile,writePrivateReceipt,runReviewedGit,PROJECT_ID,REPO} from '../ci/sabora-s46-dba-readonly.mjs';
 import {describeHistoricalS51SqlContract} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
@@ -299,7 +299,7 @@ const checkPrefix=count=>`DO $s55_prefix$ BEGIN
 END; $s55_prefix$;
 `;
 function reviewedTransactions(root,{manifest=buildMigrationManifest(root),readSql=name=>readFileSync(join(root,'docs/security/sql-candidates',name))}={}){
- if(manifest.length!==103||sha256(stableStringify(manifest))!=='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528')stop('genesis_manifest_mismatch');
+ if(manifest.length!==103||sha256(stableStringify(manifest))!==GENESIS_MANIFEST_SHA256)stop('genesis_manifest_mismatch');
  const genesisRows=manifest.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
  const pieces=H1_DELTA_ENTRIES.map(entry=>{
   const bytes=readSql(entry.name);
@@ -320,7 +320,7 @@ export function verifyH1DeltaSqlFiles(root){
 export function planH1Delta(root,sha){
  if(!/^[a-f0-9]{40}$/.test(sha??'')||
   runReviewedGit(root,['rev-parse','HEAD']).toString('utf8').trim()!==sha||
-  runReviewedGit(root,['rev-parse',sha+':supabase/migrations']).toString('utf8').trim()!=='634d7e863554ba4d5704275164abbd30213d16b7'||
+  runReviewedGit(root,['rev-parse',sha+':supabase/migrations']).toString('utf8').trim()!==GENESIS_MIGRATION_TREE||
   runReviewedGit(root,['--no-optional-locks','status','--porcelain','--untracked-files=all']).length)
   stop('exact_clean_planning_checkout_required');
  const {genesisRows,pieces}=reviewedTransactions(root,{readSql:name=>
@@ -337,8 +337,7 @@ export function reconcileH1DeltaLedger(root,{observedGenesis,observedDelta,attem
  let state='inconsistent';
  if(stableStringify(observedGenesis)===stableStringify(genesisRows)){
   if(observedDelta===null)state=attemptRecorded?'uncertain-stop':'no-delta-observed';
-  else if(Array.isArray(observedDelta)&&observedDelta.length<=H1_DELTA_LEDGER.length&&
-   stableStringify(observedDelta)===stableStringify(H1_DELTA_LEDGER.slice(0,observedDelta.length)))
+  else if(matchesH1DeltaLedger(observedDelta,{allowPrefix:true}))
    state=observedDelta.length===H1_DELTA_LEDGER.length?'complete-verify-existing-receipt':'partial-stop';
  }
  return {state,genesisCount:Array.isArray(observedGenesis)?observedGenesis.length:null,
@@ -367,14 +366,14 @@ export function verifyAppliedH1DeltaLedger(stdout){
  const lines=stdout.trim().split('\n'),prefix='sabora_h1_delta_ledger:',rows=lines.filter(x=>x.startsWith(prefix));
  if(rows.length!==1||lines.at(-2)!==rows[0]||lines.at(-1)!=='sabora_h1_delta_catalog_ledger_verified')stop('ledger_missing');
  let ledger;try{ledger=JSON.parse(rows[0].slice(prefix.length));}catch{stop('ledger_invalid');}
- if(stableStringify(ledger)!==stableStringify(H1_DELTA_LEDGER)||
-  sha256(stableStringify(ledger))!==H1_DELTA_LEDGER_SHA256)stop('ledger_mismatch');
+ if(!matchesH1DeltaLedger(ledger))stop('ledger_mismatch');
  return {ledger,appliedLedgerSha256:H1_DELTA_LEDGER_SHA256};
 }
 // The original genesis receipt is pinned to the recorded installation.
 // Its bytes remain untouched; operator must stage a private copy.
 const GENESIS_SHA='fa1759a001d76c0cdf8af26a71c5e301d2230653';
 const GENESIS_RESULT_SHA256='846cd09d8c2acf069d90113e83344d391b892249f3ab35cdb8c0e41085eff075';
+const GENESIS_MIGRATION_TREE='634d7e863554ba4d5704275164abbd30213d16b7';
 const GENESIS_MANIFEST_SHA256='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528';
 const GENESIS_LEDGER_SHA256='af02a33a5595a7f95c809631e793450be67cd743a573d9c3271f0b20d13a35e5';
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
@@ -426,7 +425,7 @@ export function prepareH1DbaContext(root,env,scope){
  if(git(['rev-parse','HEAD'])!==sha||git(['rev-parse','origin/main'])!==sha||
   git(['--no-optional-locks','status','--porcelain','--untracked-files=all']))
   stop('exact_clean_main_required');
- if(git(['rev-parse',sha+':supabase/migrations'])!=='634d7e863554ba4d5704275164abbd30213d16b7')
+ if(git(['rev-parse',sha+':supabase/migrations'])!==GENESIS_MIGRATION_TREE)
   stop('genesis_tree_changed');
  const output=env.SABORA_S46_OUTPUT_DIR;
  const original=Buffer.from(loadPrivateFile(join(output,'sql-genesis-'+GENESIS_SHA+'.json'),{secret:true,maxBytes:128*1024}));

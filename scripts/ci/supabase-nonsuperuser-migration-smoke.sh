@@ -528,19 +528,30 @@ if docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d
  echo 'sabora_h1_partial_replay_not_denied' >&2; exit 1
 fi
 grep -Fq 'sabora_h1_delta_already_started' "$delta_log"
-docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" -c \
- "SELECT jsonb_agg(jsonb_build_object('version',version,'name',name,'sha256',sha256,'application_count',application_count)
-  ORDER BY version) FROM sabora_migration_meta.applied_migrations" > "$s58_observation/genesis.json"
+observe_genesis(){
+ docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$1" -c \
+  "SELECT jsonb_agg(jsonb_build_object('version',version,'name',name,'sha256',sha256,'application_count',application_count)
+   ORDER BY version) FROM sabora_migration_meta.applied_migrations"
+}
+observe_genesis "$partial_db" > "$s58_observation/genesis.json"
 docker exec "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$partial_db" -c \
  "SELECT jsonb_agg(jsonb_build_object('ordinal',ordinal,'name',name,'sha256',sha256,'application_count',application_count)
   ORDER BY ordinal) FROM sabora_migration_meta.applied_h1_delta" > "$s58_observation/delta.json"
 node scripts/ops/sabora-s55-h1-delta.mjs reconcile "$s58_observation/genesis.json" "$s58_observation/delta.json" "$s58_observation" |
  grep -Fxq '{"state":"partial-stop","genesisCount":103,"deltaCount":1,"attemptRecorded":false,"executionAuthorized":false}'
 echo 'sabora_h1_partial_ledger_offline_reconciliation_verified'
-rm -f "$s58_observation/first.sql" "$s58_observation/genesis.json" "$s58_observation/delta.json"
-rmdir "$s58_observation"
 docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$operator" -d "$database" \
  < "$delta_sql" > "$delta_log"
+observe_genesis "$database" > "$s58_observation/genesis.json"
+sed -n 's/^sabora_h1_delta_ledger://p' "$delta_log" > "$s58_observation/delta.json"
+observation_intent="$s58_observation/sql-h1-delta-intent-$(printf '%040d' 1).json"
+printf '{}\n' > "$observation_intent"
+node scripts/ops/sabora-s55-h1-delta.mjs reconcile "$s58_observation/genesis.json" "$s58_observation/delta.json" "$s58_observation" |
+ grep -Fxq '{"state":"complete-verify-existing-receipt","genesisCount":103,"deltaCount":15,"attemptRecorded":true,"executionAuthorized":false}'
+[[ "$(find "$s58_observation" -type f | wc -l)" -eq 4 ]]
+echo 'sabora_h1_complete_ledger_does_not_reconstruct_receipt'
+rm -f "$s58_observation/first.sql" "$s58_observation/genesis.json" "$s58_observation/delta.json" "$observation_intent"
+rmdir "$s58_observation"
 node --input-type=module -e '
  import {readFileSync,writeFileSync} from "node:fs";
  import {makeH1DeltaResult} from "./scripts/ops/sabora-s55-h1-delta.mjs";

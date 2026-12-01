@@ -13,65 +13,66 @@ const HASH=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&!/^0+$/.test(v);
 const read=path=>protectedBytes(path,{maxBytes:4*1024*1024});
 function checkManifest(path,expectedSha){const bytes=read(path);
  if(sha256(bytes)!==expectedSha)stop('v2_install_hash_mismatch');return bytes;}
-// Content-addressed proposal for the already staged, root-owned controller.
-// This DOES NOT install anything and DOES NOT authorize the stage. An owner-
-// authorized provisioner writes it once; verifyControllerInstallationV2 then
-// independently verifies every pinned byte before privileged operations.
-// No signing identity, private approval key, or sixth-party dossier.
-export function deriveControllerInstallationManifestV2({
- environment='production',approvedAt=new Date().toISOString()
-}={}){
- if(process.platform!=='linux'||process.geteuid?.()!==0)
-  stop('v2_manifest_requires_root_linux');
- if(!['production','disposable-lab'].includes(environment)||
-   !Number.isFinite(Date.parse(approvedAt))||
-   new Date(Date.parse(approvedAt)).toISOString()!==approvedAt||
-   Date.parse(approvedAt)>Date.now())stop('v2_manifest_invalid_scope');
- for(const path of [P.root,P.code])trustedDirectory(path);
- const artifactBytes=read(join(P.code,'artifact.json'));
- const artifact=JSON.parse(artifactBytes);
+function verifyInstalledArtifact(sourceSha,artifactSha256){
+ const artifact=JSON.parse(checkManifest(join(P.code,'artifact.json'),artifactSha256));
  if(!exactKeys(artifact,['schema','repository','sourceSha','files'])||
    artifact.schema!=='sabora-controller-artifact/v1'||
    artifact.repository!==SABORA_RELEASE_SCOPE.repository||
-   !/^[a-f0-9]{40}$/.test(artifact.sourceSha)||
+   !/^[a-f0-9]{40}$/.test(sourceSha)||artifact.sourceSha!==sourceSha||
    !artifact.files||typeof artifact.files!=='object'||
    Array.isArray(artifact.files)||!Object.keys(artifact.files).length||
-   Object.keys(artifact.files).length>90)stop('v2_manifest_source_untrusted');
- // Verify the entire source tree before proposing hashes. Hashing only
- // artifact.json would preserve a tampered file until the first invocation.
+   Object.keys(artifact.files).length>90)stop('v2_artifact_invalid');
  const installed=[];
  const visit=dir=>{for(const name of readdirSync(dir)){
   const path=join(dir,name),st=lstatSync(path);
-  if(st.isSymbolicLink())stop('v2_manifest_symlink');
+  if(st.isSymbolicLink())stop('v2_artifact_link');
   if(st.isDirectory()){trustedDirectory(path);visit(path);}
   else installed.push(path.slice(P.code.length+1));
  }};visit(P.code);
  if(installed.sort().join('|')!==['artifact.json',...Object.keys(artifact.files)].sort().join('|'))
-  stop('v2_manifest_incomplete_tree');
+  stop('v2_artifact_files');
  for(const [relative,digest] of Object.entries(artifact.files)){
   if(!/^(scripts\/(ops|ci)\/sabora-release-[a-z0-9-]+\.mjs|deploy\/sabora-release-[a-z-]+\.(c|conf|json))$/.test(relative)||
    !HASH(digest)||sha256(read(join(P.code,relative)))!==digest)
-   stop('v2_manifest_source_changed');
+   stop('v2_artifact_changed');
  }
- const configBytes=read(P.config),config=JSON.parse(configBytes);
- if(config.schema!=='sabora-controller-config/v2'||config.environment!==environment)
-  stop('v2_manifest_configuration');
- const nodePath=join(P.root,'bin/node');
- trustedDirectory(join(P.root,'bin'));
+}
+function installedExecutableHashes(){
+ trustedDirectory(join(P.root,'docker-config'),{privateDirectory:true});
+ trustedDirectory(join(P.root,'docker-config/cli-plugins'),{privateDirectory:true});
+ const largeFile={maxBytes:150*1024*1024};
  const launcherHashes=Object.fromEntries(['root-entry','ssh-entry'].map(name=>[
-  name,sha256(protectedBytes(join(P.root,'bin',name),{maxBytes:150*1024*1024}))]));
+  name,sha256(read(join(P.root,'bin',name)))]));
  const toolHashes=Object.fromEntries(Object.entries(CONTROLLER_TOOLS).map(([name,path])=>{
   trustedDirectory(dirname(path));
   const resolved=realpathSync(path);
-  return [name,sha256(protectedBytes(resolved,{maxBytes:150*1024*1024}))];
+  return [name,sha256(protectedBytes(resolved,largeFile))];
  }));
+ return {nodeSha256:sha256(protectedBytes(join(P.root,'bin/node'),largeFile)),launcherHashes,toolHashes};
+}
+
+// Use the original artifact.json bytes and SHA obtained from verified CI,
+// independently of the already staged, root-owned installation.
+export function deriveControllerInstallationManifestV2({
+ sourceSha,approvedArtifactBytes,environment='production',approvedAt=new Date().toISOString()
+}={}){
+ if(process.platform!=='linux'||process.geteuid?.()!==0)
+  stop('v2_manifest_requires_root_linux');
+ if(!Buffer.isBuffer(approvedArtifactBytes)||approvedArtifactBytes.length>4*1024*1024||
+   !['production','disposable-lab'].includes(environment)||
+   !Number.isFinite(Date.parse(approvedAt))||
+   new Date(Date.parse(approvedAt)).toISOString()!==approvedAt||
+   Date.parse(approvedAt)>Date.now())stop('v2_manifest_invalid_scope');
+ trustedDirectory(P.code);
+ const artifactSha256=sha256(approvedArtifactBytes);
+ verifyInstalledArtifact(sourceSha,artifactSha256);
+ const configBytes=read(P.config),config=JSON.parse(configBytes);
+ if(config.schema!=='sabora-controller-config/v2'||config.environment!==environment)
+  stop('v2_manifest_configuration');
  return Object.freeze({
   schema:'sabora-controller-installation/v2',
-  repository:SABORA_RELEASE_SCOPE.repository,sourceSha:artifact.sourceSha,
-  environment,artifactSha256:sha256(artifactBytes),
-  configurationSha256:sha256(configBytes),
-  nodeSha256:sha256(protectedBytes(nodePath,{maxBytes:150*1024*1024})),
-  launcherHashes,toolHashes,approvedAt
+  repository:SABORA_RELEASE_SCOPE.repository,sourceSha,environment,artifactSha256,
+  configurationSha256:sha256(configBytes),...installedExecutableHashes(),approvedAt
  });
 }
 
@@ -82,7 +83,7 @@ export function verifyControllerInstallationV2({environment='production'}={}){
   trustedDirectory(path,{privateDirectory:![P.code,P.root].includes(path)});
  // The installed root-owned manifest is NOT a signature. It is a pinned
  // inventory for subsequent drift detection, written by authorized bootstrap.
- const installation=JSON.parse(read(P.installation));
+ const installation=JSON.parse(protectedBytes(P.installation,{privateFile:true}));
  const fields=['schema','repository','sourceSha','environment','artifactSha256',
   'configurationSha256','nodeSha256','launcherHashes','toolHashes','approvedAt'];
  if(!exactKeys(installation,fields)||installation.schema!=='sabora-controller-installation/v2'||
@@ -91,42 +92,13 @@ export function verifyControllerInstallationV2({environment='production'}={}){
    !HASH(installation.artifactSha256)||!HASH(installation.configurationSha256)||
    !HASH(installation.nodeSha256)||!Number.isFinite(Date.parse(installation.approvedAt))||
    Date.parse(installation.approvedAt)>Date.now())stop('v2_installation_manifest_invalid');
- const node=join(P.root,'bin/node');
- if(realpathSync(process.execPath)!==node||
-  sha256(protectedBytes(node,{maxBytes:150*1024*1024}))!==installation.nodeSha256)
+ if(realpathSync(process.execPath)!==join(P.root,'bin/node'))
   stop('v2_interpreter_changed');
- if(!exactKeys(installation.launcherHashes,['root-entry','ssh-entry']))stop('v2_launcher_manifest');
- for(const [name,hash] of Object.entries(installation.launcherHashes))
-  if(!HASH(hash)||sha256(read(join(P.root,'bin',name)))!==hash)stop('v2_launcher_changed');
- trustedDirectory(join(P.root,'docker-config'),{privateDirectory:true});
- trustedDirectory(join(P.root,'docker-config/cli-plugins'),{privateDirectory:true});
- if(!exactKeys(installation.toolHashes,Object.keys(CONTROLLER_TOOLS)))stop('v2_tools_manifest');
- for(const [name,path] of Object.entries(CONTROLLER_TOOLS)){
-  const target=realpathSync(path);trustedDirectory(dirname(path));
-  if(!HASH(installation.toolHashes[name])||
-   sha256(protectedBytes(target,{maxBytes:150*1024*1024}))!==installation.toolHashes[name])
-   stop('v2_tool_changed');
- }
- const artifact=JSON.parse(checkManifest(join(P.code,'artifact.json'),installation.artifactSha256));
- if(!exactKeys(artifact,['schema','repository','sourceSha','files'])||
-  artifact.schema!=='sabora-controller-artifact/v1'||
-  artifact.repository!==installation.repository||artifact.sourceSha!==installation.sourceSha||
-  !artifact.files||typeof artifact.files!=='object'||Array.isArray(artifact.files)||
-  Object.keys(artifact.files).length>90)stop('v2_artifact_invalid');
- const installed=[];
- const visit=dir=>{for(const name of readdirSync(dir)){
-  const path=join(dir,name),st=lstatSync(path);
-  if(st.isSymbolicLink())stop('v2_artifact_link');
-  if(st.isDirectory()){trustedDirectory(path);visit(path);}
-  else installed.push(path.slice(P.code.length+1));
- }};visit(P.code);
- if(installed.sort().join('|')!==['artifact.json',...Object.keys(artifact.files)].sort().join('|'))
-  stop('v2_artifact_files');
- for(const [path,hash] of Object.entries(artifact.files)){
-  if(!/^(scripts\/(ops|ci)\/sabora-release-[a-z0-9-]+\.mjs|deploy\/sabora-release-[a-z-]+\.(c|conf|json))$/.test(path)||
-   !HASH(hash)||sha256(read(join(P.code,path)))!==hash)
-   stop('v2_artifact_changed');
- }
+ const executable=installedExecutableHashes();
+ if(executable.nodeSha256!==installation.nodeSha256)stop('v2_interpreter_changed');
+ if(stableStringify(executable.launcherHashes)!==stableStringify(installation.launcherHashes))stop('v2_launcher_changed');
+ if(stableStringify(executable.toolHashes)!==stableStringify(installation.toolHashes))stop('v2_tool_changed');
+ verifyInstalledArtifact(installation.sourceSha,installation.artifactSha256);
  const config=JSON.parse(checkManifest(P.config,installation.configurationSha256));
  const required=['schema','environment','expected','compose','networkPolicy',
   'reservationSha256','runtimeEnvSha256','mountHashes','tls','alert','quotaBytes','sqlGenesisSha256'];

@@ -45,8 +45,8 @@ export function assertSaboraReleaseSshBoundary(workflow){
  requireMatch(workflow,/-i "\$key" -p 22 sabora-release@146\.59\.145\.64/,'exclusive_ssh_identity');
  requireMatch(workflow,/"sabora-release-v2 \$RELEASE_OPERATION \$RELEASE_SHA \$AUTHORIZATION_ID \$AUTHORIZATION_HASH \$GITHUB_RUN_ID"/,'forced_command_protocol');
  const execution=workflow.split('\n  execute:\n')[1];
- if(!execution||!execution.includes('git fetch --no-tags origin main')||
-   !execution.includes('test "$GITHUB_SHA" = "$(git rev-parse origin/main)"')||
+ if(!execution||!execution.includes('test "$GITHUB_SHA" = "$(git rev-parse HEAD)"')||
+   !execution.includes('node scripts/ci/sabora-release-governor.mjs check-main "$RELEASE_OPERATION" "$RELEASE_SHA"')||
    !execution.includes('node scripts/ci/sabora-release-governor.mjs check-ci "$RELEASE_OPERATION" "$RELEASE_SHA"'))
   stop('post_environment_main_and_ci_recheck');
  const match=workflow.match(/\n  verify:\n([\s\S]*?)\n  execute:\n/);

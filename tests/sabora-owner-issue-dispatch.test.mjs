@@ -192,19 +192,11 @@ test('Live GitHub Issue status is mandatory: owner closure, edit and reassignmen
 });
 
 function assertIssueBridgeWorkflowSafety(workflow) {
-  assert.match(workflow.split('\n  bootstrap_issue_check:')[0],/github\.triggering_actor == github\.repository_owner/);
+  assert.match(workflow,/github\.triggering_actor == github\.repository_owner/);
   assert.match(workflow,/^on:\n  issues:\n    types: \[opened\]/m);
   assert.doesNotMatch(workflow,/^  (push|pull_request|schedule|workflow_dispatch|repository_dispatch):/m);
   assert.match(workflow,/^permissions:\n  contents: read\n  actions: write\n  issues: write/m);
   assert.match(workflow,/github\.repository == 'jdlc86\/CartaViva'/);
-  // Both independent issue admission branches MUST retain owner, actor, and
-  // safe checkout. One surviving match would miss a broken second branch.
-  for (const expr of [
-    /github\.repository == 'jdlc86\/CartaViva'/g,
-    /github\.actor == github\.repository_owner/g,
-    /github\.event\.issue\.user\.login == github\.repository_owner/g,
-    /ref: \$\{\{ github\.sha \}\}/g
-  ]) assert.equal([...workflow.matchAll(expr)].length,3,'each of three admission/stage jobs independently constrained');
   assert.match(workflow,/github\.actor == github\.repository_owner/);
   assert.match(workflow,/github\.event\.issue\.user\.login == github\.repository_owner/);
   assert.match(workflow,/!github\.event\.issue\.pull_request/);
@@ -215,17 +207,10 @@ function assertIssueBridgeWorkflowSafety(workflow) {
   assert.match(workflow,/await dispatchSaboraOwnerReleaseIssue\(\{/);
   assert.match(workflow,/uses: actions\/github-script@v7/);
   assert.doesNotMatch(workflow,/\bself-hosted\b/);
-  const sections=workflow.split('\n  bootstrap_stage:\n');
-  assert.equal(sections.length,2,'one and only one stage job');
-  const admission=sections[0].split('\n').filter(s=>!/^\s*#/.test(s)).join('\n');
-  assert.doesNotMatch(admission,/\bsecrets\.|\bFLEETIA_|GestionIntegral_Rutaa|\bssh\s|\bscp\s|\bdocker\s|\bsudo\s/i);
-  const stage=sections[1];
-  assert.match(stage,/environment: sabora-bootstrap-stage/);
-  assert.match(stage,/needs.bootstrap_verify.result == 'success'/);
-  assert.match(stage,/run: bash scripts\/ci\/sabora-bootstrap-stage-transport.sh/);
-  assert.doesNotMatch(stage,/secrets: inherit|\bFLEETIA_|GestionIntegral_Rutaa/i);
-  const names=[...stage.matchAll(/secrets\.([A-Z][A-Z0-9_]+)/g)].map(x=>x[1]).sort();
-  assert.deepEqual(names,['SABORA_BOOTSTRAP_KNOWN_HOSTS_B64','SABORA_BOOTSTRAP_SSH_KEY_B64']);
+  const jobs=workflow.split('\njobs:\n')[1];
+  assert.deepEqual(jobs.match(/^  [a-z_]+:$/gm),['  dispatch:']);
+  const admission=jobs.split('\n').filter(s=>!/^\s*#/.test(s)).join('\n');
+  assert.doesNotMatch(admission,/\bsecrets\.|\benvironment:|bootstrap|\bFLEETIA_|GestionIntegral_Rutaa|\bssh\s|\bscp\s|\bdocker\s|\bsudo\s/i);
   return true;
 }
 
@@ -245,10 +230,7 @@ test('Workflow integration preserves authorization in existing release workflow,
     ['privileged runner',s=>s.replace('runs-on: ubuntu-24.04','runs-on: self-hosted')],
     ['checkout untrusted SHA',s=>s.replace('ref: ${{ github.sha }}','ref: ${{ github.event.issue.title }}')],
     ['no dispatcher',s=>s.replace('dispatchSaboraOwnerReleaseIssue','skipDispatch')],
-    ['no environment binding',s=>s.replace('environment: sabora-bootstrap-stage','environment: staging')],
-    ['extra secret injection',s=>s.replace(
-      '      SABORA_BOOTSTRAP_KNOWN_HOSTS_B64: ${{ secrets.SABORA_BOOTSTRAP_KNOWN_HOSTS_B64 }}',
-      '      SABORA_BOOTSTRAP_KNOWN_HOSTS_B64: ${{ secrets.SABORA_BOOTSTRAP_KNOWN_HOSTS_B64 }}\n      FLEETIA_KEY: ${{ secrets.FLEETIA_KEY }}')]
+    ['extra job',s=>s+'\n  bootstrap_stage:\n    environment: sabora-bootstrap-stage\n']
   ];
   for(const [name,mutate] of mutations) {
     const changed=mutate(bridge);

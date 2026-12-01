@@ -165,11 +165,9 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$SABORA_RELEASE_AGENT_READY" = explicitly-provisioned-v2
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          git fetch --no-tags origin main
-          test "$GITHUB_SHA" = "$(git rev-parse origin/main)"
           node scripts/ci/sabora-release-governor.mjs check-ci "$RELEASE_OPERATION" "$RELEASE_SHA"
-          # Environment access alone is not sufficient while main is unprotected.
-          # Recheck AFTER approval, just before minting the unsigned V2 receipt.
+          # Check both current head and protection in one live API read, after
+          # the Environment and immediately before issuing the V2 receipt.
           node scripts/ci/sabora-release-governor.mjs check-main "$RELEASE_OPERATION" "$RELEASE_SHA"
           if [[ "$RELEASE_OPERATION" == deploy ]]; then
             node scripts/ci/sabora-release-authorization-v2.mjs create "$RUNNER_TEMP/sabora-release-package/manifest.json"
