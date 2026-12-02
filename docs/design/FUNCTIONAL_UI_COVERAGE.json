@@ -176,7 +176,7 @@
       "blockers": [
         "Requiere cerrar las decisiones pendientes RF y recorrido integral reserva→cocina→QR→pedido"
       ],
-      "note": "No confundir cesta local y selección con reserva confirmada."
+      "note": "S65 mantiene pendientes la definición RF y el recorrido reserva→cocina→QR→pedido. La cesta local no constituye reserva confirmada."
     },
     {
       "id": "CV-014-llamada-camarero",
@@ -294,7 +294,7 @@
         {"kind": "postgres17", "path": "scripts/ci/table-change-root-postgres17.test.mjs", "marker": "deliveredPickup"}
       ],
       "blockers": ["Acreditar el nuevo SHA del ensayo que incorpora la entrega Web Push y conservar la aceptación propietaria separada"],
-      "note": "F21 conserva el scheduler H6 y el vencimiento SQL. El tablero de cocina recupera el UUID de despacho en el resync y la agenda añade un aviso por versión lista para recoger o recuperada. Véase SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md."
+      "note": "F21 conserva el scheduler H6 y el vencimiento SQL. El tablero de cocina recupera el UUID de despacho en el resync y la agenda añade un aviso por versión lista para recoger o recuperada. S65 cotejó que el inventario histórico admite el despacho agrupado y Web Push. El recorrido alojado y el acuse en dispositivo siguen pendientes. Véase SABORA_S65_INTEGRAL_FIRST_RELEASE_RESULTS_2026-12-02.md."
     },
     {
       "id": "H1-identidad-personal",
