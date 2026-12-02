@@ -110,3 +110,27 @@ Ejecutar `node probe.mjs HOST_REAL SHA40_APROBADO` y conservar solo evidencia sa
 Registrar en Issue operativo: SHA del código y hashes, versión de Wrangler, cuenta/Worker verificados sin secretos, versión activa y hostname, binding/migración, origen efectivo, matriz PASS/FAIL/NOT RUN de pruebas, ACK y su correlación/hash y limitaciones. El instalador utiliza la URL exacta como `config.alert.url`, y deriva la política de salida exclusivamente de destinos/puertos/IP verificados según V2. No ampliar allowlist indiscriminadamente, ni publicar controller.json/installation.json con valores provisionales. La comprobación final durante el release usa `checkReleaseReadiness` y `verifyAlertReceptionV2` desde el contenedor egress; sigue pendiente hasta ese recorrido. No habilitar readiness por la publicación del Worker. Si la sesión OAuth temporal ya no se necesita, retirarla conforme al alcance autorizado; no revocar credenciales compartidas o borrar recursos de terceros.
 
 **Referencias oficiales consultadas 02-12-2026:** [Wrangler: login/whoami](https://developers.cloudflare.com/workers/wrangler/commands/general/), [deploy/dry-run/var](https://developers.cloudflare.com/workers/wrangler/commands/workers/), [configuración y account_id](https://developers.cloudflare.com/workers/wrangler/configuration/), [Durable Objects](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/). El código y las decisiones Sabora son la fuente de verdad de su contrato; las referencias del proveedor solo documentan la operación de sus herramientas.
+
+
+## Etapa 4 — configuración no secreta del entorno Compose (validación S64)
+
+Preparar el fichero privado `/etc/sabora/release/runtime.env` únicamente tras cotejar el SHA exacto certificado, su paquete de CI y la asignación del restaurante. No copiar los dominios, IP ni código de otro restaurante. Las referencias de despliegue actuales de Sabora siguen fijadas en código y requieren adaptación revisada antes de reutilizar esta guía en otra instalación.
+
+| Variable | Fuente del valor |
+|---|---|
+| SABORA_OPERATIONAL_MANIFEST_FILE | /etc/sabora/runtime/activation.json |
+| SABORA_OPERATIONAL_SECRETS_DIR | /etc/sabora/runtime/secrets |
+| SABORA_EGRESS_POLICY_FILE | /etc/sabora/runtime/egress-policy.json |
+| SABORA_EGRESS_ALLOWLIST_NETWORK | Red filtrada exclusiva de salida; sabora_egress_filtered en esta instalación |
+| SABORA_RESTAURANT_CODE | Código público aprobado y efectivamente usado en el paquete web de CI; no usar el valor de laboratorio |
+| SABORA_INGRESS_BIND_IP | IPv4 específica de publicación, no wildcard |
+| SABORA_CLIENT_HOST | Host PWA cliente aprobado |
+| SABORA_MANAGEMENT_HOST | Host PWA gestión aprobado y distinto |
+| SABORA_WEB_TLS_DIRECTORY | /srv/sabora/tls |
+| SABORA_INGRESS_FILTERED_NETWORK | Red filtrada exclusiva de entrada; sabora_ingress_filtered en esta instalación |
+
+El fichero contiene solamente estas variables no secretas. Conservar configuración anterior si existe y conciliar en vez de sobreescribirla. Preparar en staging root-owned con umask 077; contrastar hashes de los dos Compose del SHA certificado, Compose privado y nombres/labels/redes Sabora. Renderizar con entorno limpio, nombre de proyecto sabora, las dos fuentes y el overlay del controlador; validar el JSON con `validateClosedCompose` del mismo artefacto. Para una prueba offline de configuración pueden utilizarse IDs sintéticos únicamente en el overlay temporal, nunca en un manifiesto de instalación/release, carga de imagen o despliegue. Publicar solo runtime.env tras PASS, mediante creación exclusiva durable root:root 0600, sin enlaces restantes ni ACL adicionales. Verificar digest y limpieza de staging. No ejecutar compose up, crear mounts ficticios, modificar redes ni habilitar readiness. El hash del fichero real se incorpora a controller.json cuando todas sus demás evidencias estén acreditadas.
+
+**Evidencia Sabora 02-12-2026:** [acta S64](https://github.com/jdlc86/CartaViva/issues/97#issuecomment-7342272782). El paquete CI aprobado usa SABORA_00; Compose 5.5.1 y el validador real dieron PASS al render offline. Se publicó exclusivamente runtime.env. Los padres y ACL de runtime/TLS coinciden con el contrato. Esto no valida inventario de secretos, manifiesto final ni egress material. No repetir esta preparación salvo deriva o cambio autorizado.
+
+Para la etapa 6, una observación HTTPS IPv4 directa desde el VPS autorizado a `https://www.cloudflare.com/cdn-cgi/trace` permite comprobar el origen público que observa el proveedor (usar solo la línea ip, sin proxy ni redirecciones). En S64 se observó 146.59.145.64. Esta evidencia acredita el origen del host, no el del futuro contenedor egress; comprobar el ACK desde el origen autorizado y el postcheck real por separado.
