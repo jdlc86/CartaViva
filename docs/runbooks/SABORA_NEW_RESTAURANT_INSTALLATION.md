@@ -16,3 +16,97 @@
 ## Estado de madurez de esta guía
 
 El recorrido SSH de generación y custodia GitHub ha sido ejecutado con éxito en Sabora S64, incluyendo recuperación del 403 de Codespaces. El controlador y otros materiales de host de la instalación actual tienen actas separadas; no se ha completado aún la instalación integral ni la aceptación de primer despliegue. Esta guía se ampliará a partir de evidencias de hitos reales y revisiones normativas, sin afirmar que los pasos pendientes sean ya un instalador automático probado. El script SSH permite cambiar propietario/repositorio/Issue/host/pin por parámetros; la aplicación y sus workflows todavía contienen referencias específicas que deben adaptarse y verificarse antes de reutilizarlos. No introducir nuevos workflows o servicios para duplicar los existentes.
+
+
+## Etapa 6 — publicación manual del receptor durable de alertas Cloudflare
+
+**Procedimiento para un operario, no una nueva arquitectura ni autorización automática.** El operario puede ser el propietario o un técnico autorizado, en su PC (Windows/Linux), con Git, Node compatible y Wrangler. No requiere Gateway Browsers, otro VPS, GitHub Actions adicional, otro Worker ni una cuenta temporal. El receptor de alertas de release no es el backend de la aplicación ni un servicio de correo. La publicación Cloudflare es una actuación separada del deploy de Sabora al VPS. Fuente: contrato V2 §4, runbook único y código del SHA operativo. En esta instalación el SHA es `ac45fef46e076d8627e73407425fd3d225c53bf1`; en otro restaurante se sustituye por su propio SHA certificado y se revisa su scope. Procedimiento documentado el 02-12-2026; aún no ensayado materialmente en Cloudflare para Sabora.
+
+### A. Identidad, alcance y preparación (sin publicar)
+
+1. El propietario autoriza específicamente la cuenta Cloudflare y la publicación de **un solo** Worker exclusivo del restaurante. En el panel [Workers & Pages](https://dash.cloudflare.com/) verificar cuenta, plan/límites, subdominio workers.dev ya habilitado y que el nombre elegido no pertenece a otro recurso. Para Sabora se propone el nombre versionado `sabora-alert-receiver`; para otro restaurante elegir uno exclusivo. Si ya existe, conciliar versión, propietario, bindings y migración antes de cualquier actualización. No sustituir un Worker preexistente por inferencia, no tocar Fleetia, zonas, DNS, rutas, certificados ni configuración general de otros servicios. Si falta activar workers.dev a nivel de cuenta, identificar la acción y obtener permiso específico; no usar dominios de otros proyectos.
+2. Obtener el checkout de solo trabajo del SHA certificado, limpio y separado del desarrollo. Por ejemplo, desde el repositorio de ese restaurante (terminal Git Bash/Linux; adaptar las variables a PowerShell si corresponde):
+   ```bash
+   git fetch origin main
+   git worktree add --detach /RUTA/PRIVADA/sabora-worker SHA40_APROBADO
+   cd /RUTA/PRIVADA/sabora-worker
+   git rev-parse HEAD
+   git status --porcelain
+   git show HEAD:deploy/sabora-alert-receiver/wrangler.toml
+   ```
+   Sustituir marcadores antes de ejecutar; verificar SHA completo y estado limpio. Conservar los dos archivos `deploy/sabora-alert-receiver/worker.mjs` y `wrangler.toml` del mismo SHA; no generar un Worker de ejemplo. Cotejar sus hashes SHA256 contra Git y registrar la versión de Wrangler efectivamente usada. Usar una versión compatible revisada, instalada en una carpeta temporal del operador, no añadir dependencias al monorepo. Los comandos siguientes usan `npx --yes wrangler@VERSION_VERIFICADA` como marcador; sustituir VERSION_VERIFICADA por la versión exacta elegida tras consultar la documentación y comprobar la procedencia del paquete. No ejecutar el marcador literal.
+3. En la terminal local del operario:
+   ```bash
+   npx --yes wrangler@VERSION_VERIFICADA --version
+   npx --yes wrangler@VERSION_VERIFICADA whoami
+   # Solo si no está autenticado en la cuenta correcta:
+   npx --yes wrangler@VERSION_VERIFICADA login
+   npx --yes wrangler@VERSION_VERIFICADA whoami
+   ```
+   Completar OAuth en el navegador **local** con la cuenta del propietario y permisos necesarios de Workers; nunca enviar token, contraseña, código de dispositivo o cookies a ChatGPT, GitHub o registros. Si usa un token previamente autorizado, conservarlo exclusivamente en su gestor local, sin imprimirlo ni pegarlo en comandos. Comprobar la cuenta exacta, no asumir que la sesión anterior corresponde a Sabora.
+4. Determinar `RECEIVER_HOST` mediante el nombre exclusivo y el subdominio workers.dev **real** de esa cuenta, sin esquema, puerto o ruta. Determinar `SABORA_SOURCE_IPV4` mediante observación autorizada del origen público efectivo de salida de Sabora (no la IP del PC, del ejecutor Gateway ni un valor supuesto). Cotejar con el VPS y su ruta de salida aprobada. El receptor solo admite ese IPv4 mediante el encabezado de origen suministrado por Cloudflare; no falsificarlo. Si el origen efectivo es incierto, STOP.
+5. Crear una carpeta privada de preparación con copias exactas de worker.mjs y wrangler.toml. En la copia TOML añadir solo `account_id = "ID_REAL_DE_LA_CUENTA"` en el nivel raíz (antes de los bloques de bindings) y, si otro restaurante lo necesita, el nombre exclusivo aprobado. Mantener `main`, fecha de compatibilidad, workers_dev, preview_urls=false, binding `SABORA_RECEIPTS`, clase `SaboraReceipts` y migración `v1` con `new_sqlite_classes`. No editar el código certificado ni cambiar el mecanismo de migraciones por novedades del proveedor. Revisar el diff y los valores del ámbito antes de publicar. No copiar una cuenta ni hostname de otro restaurante. Las dos variables son identificadores de configuración, no secretos; no publicar credenciales.
+6. Desde esa carpeta privada ejecutar el dry-run con el nombre/host/IP efectivos:
+   ```bash
+   npx --yes wrangler@VERSION_VERIFICADA deploy --config wrangler.toml --dry-run --var "RECEIVER_HOST:HOST_REAL" --var "SABORA_SOURCE_IPV4:IPV4_REAL"
+   ```
+   Cotejar cuenta, nombre y binding; un dry-run PASS no demuestra que exista un Worker alojado ni que responda. Si falla por versión, permisos o migración, investigar sin crear un recurso alternativo ni modificar el SHA operativo.
+
+### B. Publicar una vez en la cuenta autorizada
+
+Solo con la autorización de A.1 y sin colisión o estado incierto:
+```bash
+npx --yes wrangler@VERSION_VERIFICADA deploy --config wrangler.toml --var "RECEIVER_HOST:HOST_REAL" --var "SABORA_SOURCE_IPV4:IPV4_REAL"
+```
+No usar --temporary, --yes para aceptar avisos destructivos del deploy, rutas de zonas, custom domains, ni borrar/recrear namespaces. El --yes de npx únicamente admite la instalación del paquete revisado. Si el comando solicita crear otro recurso, ampliar permisos o sobrescribir un Worker, detener y conciliar. La primera publicación debe crear su Durable Object SQLite mediante la migración existente. Registrar el ID de versión/despliegue, hora UTC y URL real; comprobar en Workers & Pages > Worker > Settings/Bindings y Deployments que la cuenta, variables, binding SQLite, versión activa y endpoint coinciden. No registrar tokens. Si la publicación pierde confirmación, comprobar estado vivo antes de reintentar: no redeploy a ciegas.
+
+### C. Comprobación material del receptor (separada del release)
+
+URL esperada: `https://HOST_REAL/release-postcheck`. No hay una ruta GET de salud. La prueba positiva se hace **desde el origen Sabora autorizado**, con TLS público verificado y reloj UTC correcto; puede utilizarse el operador del VPS mediante el canal autorizado para una prueba acotada, sin arrancar contenedores ni alterar redes. Un ACK desde el VPS acredita el receptor y la salida de ese origen, **no** el egress final del contenedor de Sabora. Si el operario no tiene ese acceso, coordinarlo con quien sí lo tenga; no trasladar credenciales entre agentes.
+
+Construir el cuerpo de prueba con el orden exacto `at,correlation,project,releaseSha,schema`, sin espacios añadidos ni salto de línea, `at` ISO UTC con milisegundos reciente (30 s), `correlation` aleatorio de 32 bytes en hex, `project=sabora`, SHA de 40 hex certificado, `schema=sabora-release-postcheck/v1`. POST HTTPS con Content-Type application/json, sin redirecciones ni compresión del cuerpo. El Worker no recibe información de clientes ni contraseñas. El siguiente ejemplo Node 22 es una sonda de aceptación manual, no un nuevo servicio ni script de release; ejecutar únicamente desde el origen admitido, sustituyendo marcadores y dentro del alcance autorizado:
+
+```javascript
+// Guardar temporalmente como probe.mjs, fuera del repositorio.
+import { createHash, randomBytes } from 'node:crypto';
+import assert from 'node:assert/strict';
+const [host, sha] = process.argv.slice(2);
+assert.match(host, /^[a-z0-9][a-z0-9.-]+\.workers\.dev$/);
+assert.match(sha, /^[a-f0-9]{40}$/);
+const url = 'https://' + host + '/release-postcheck';
+const event = {
+  at: new Date().toISOString(),
+  correlation: randomBytes(32).toString('hex'),
+  project: 'sabora',
+  releaseSha: sha,
+  schema: 'sabora-release-postcheck/v1'
+};
+const body = JSON.stringify(event);
+const post = () => fetch(url, {
+  method: 'POST', redirect: 'error',
+  headers: { 'content-type': 'application/json' },
+  body, signal: AbortSignal.timeout(7000)
+});
+const res = await post();
+assert.equal(res.status, 200);
+const ack = await res.json();
+assert.deepEqual(Object.keys(ack).sort(),
+  ['schema','project','releaseSha','correlation','receivedSha256','receivedAt'].sort());
+assert.equal(ack.schema, 'sabora-alert-reception/v2');
+assert.equal(ack.project, event.project);
+assert.equal(ack.releaseSha, sha);
+assert.equal(ack.correlation, event.correlation);
+assert.equal(ack.receivedSha256, createHash('sha256').update(body).digest('hex'));
+assert.ok(Math.abs(Date.now() - Date.parse(ack.receivedAt)) <= 30000);
+const duplicate = await post();
+assert.equal(duplicate.status, 409);
+console.log(JSON.stringify({ receiver: url, positive: 200, replay: 409, ack }));
+```
+
+Ejecutar `node probe.mjs HOST_REAL SHA40_APROBADO` y conservar solo evidencia saneada. La prueba duplicada debe ocurrir dentro de 30 s; si se supera esa ventana, no declarar 409 acreditado. Completar negativas de forma acotada: desde origen distinto y autorizado para la prueba enviar POST válido y esperar 403; desde origen admitido, JSON inválido o evento caducado 400; GET sobre la ruta 404. No manipular cabeceras de origen para simular una prueba real. Mantener límites del código (12/min, 256 almacenados); no ejecutar una carga ni eliminar receipts. Conservar ACK y replay, que acreditan recepción correlacionada y deduplicación del servicio alojado; no afirman persistencia ante reinicio no ensayado.
+
+### D. Entrega al instalador V2 y cierre
+
+Registrar en Issue operativo: SHA del código y hashes, versión de Wrangler, cuenta/Worker verificados sin secretos, versión activa y hostname, binding/migración, origen efectivo, matriz PASS/FAIL/NOT RUN de pruebas, ACK y su correlación/hash y limitaciones. El instalador utiliza la URL exacta como `config.alert.url`, y deriva la política de salida exclusivamente de destinos/puertos/IP verificados según V2. No ampliar allowlist indiscriminadamente, ni publicar controller.json/installation.json con valores provisionales. La comprobación final durante el release usa `checkReleaseReadiness` y `verifyAlertReceptionV2` desde el contenedor egress; sigue pendiente hasta ese recorrido. No habilitar readiness por la publicación del Worker. Si la sesión OAuth temporal ya no se necesita, retirarla conforme al alcance autorizado; no revocar credenciales compartidas o borrar recursos de terceros.
+
+**Referencias oficiales consultadas 02-12-2026:** [Wrangler: login/whoami](https://developers.cloudflare.com/workers/wrangler/commands/general/), [deploy/dry-run/var](https://developers.cloudflare.com/workers/wrangler/commands/workers/), [configuración y account_id](https://developers.cloudflare.com/workers/wrangler/configuration/), [Durable Objects](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/). El código y las decisiones Sabora son la fuente de verdad de su contrato; las referencias del proveedor solo documentan la operación de sus herramientas.
