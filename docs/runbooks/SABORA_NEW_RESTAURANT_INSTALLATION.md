@@ -1,0 +1,18 @@
+# Guía de instalación de un nuevo restaurante Sabora
+
+**Mapa de instalación reutilizable, complementario al contrato normativo V2.** Un restaurante por instalación, con recursos e identidades exclusivos. No es un segundo instalador ni una vía alternativa de release. Aplicar las puertas y autorizaciones de [V2](../architecture/SABORA_SIMPLIFIED_DEPLOYMENT_V2.md) y el [runbook único](SABORA_S58_RELEASE_V2_RUNBOOK.md). Las actas de la instalación actual son ejemplos históricos, nunca credenciales, recibos o autorizaciones reutilizables.
+
+| Etapa | Preparación y salida verificable | Referencia |
+|---|---|---|
+| 1. Identidad de instalación | Cuenta propietaria, repositorio, proyecto Supabase, dominios y recursos VPS propios. Inventariar y adaptar referencias fijas del código/workflows a la nueva instalación, revisar y ejecutar CI exacta. No copiar secretos de otro restaurante. | V2 §§1–3 y 6 |
+| 2. Gobierno GitHub | main protegido y CI obligatoria; Environment sabora-live solo rama main; Issue abierto del propietario. No habilitar readiness por anticipado. | V2 §2 |
+| 3. Credenciales SSH | Abrir Codespace sobre main, comprobar gh, resolver 403 con autenticación web de propietario, pin host obtenido por canal independiente, ejecutar script versionado, guardar dos secretos y registrar automáticamente pública/huellas en Issue. Comprobar las dos actas. | [Procedimiento completo, incluido diagnóstico 403/404](SABORA_RELEASE_SSH_PREPARATION.md) |
+| 4. Infraestructura exclusiva | Preparar y comprobar rutas, cuentas, herramientas, artefactos CI, TLS, redes y reglas exclusivas, reservas sin colisión. Instalar solo componentes faltantes tras inventario y cotejo de hashes. No modificar recursos ajenos. | V2 §§3–4 y runbook único, etapa 4 |
+| 5. Supabase y ROOT | Proyecto dedicado, identidad TLS, catálogo inicial y migraciones aprobadas, inventario runtime, custodia efectiva §11, provisión y ROOT con recibos genuinos. No copiar el vínculo histórico de otro proyecto; §12 es una decisión particular de continuidad de esta instalación. No repetir migraciones ya aplicadas. | V2 §§4, 8–12 y runbook único |
+| 6. Publicación y observabilidad | DNS/TLS de ambos dominios, egress específico, receptor durable existente de Sabora configurado en la cuenta del nuevo restaurante y ACK real, mounts y manifiesto final. | V2 §4 y runbook único |
+| 7. Primer arranque | Aprobar el SHA exacto, instalación y aislamiento completos, autorizar el deploy gobernado. Verificar readiness, ambas PWA, receptor y aceptación del propietario. Excepción de datos ficticios/copia diferida solo si se aprueba explícitamente para esa instalación; no darla por heredada. | V2 §§2, 4, 7 y 10 |
+| 8. Operación | Política de copias/restauración y mantenimiento conforme al contrato, revocación de credenciales temporales tras comprobar el canal permanente, release posterior autorizado. | V2 y runbook único |
+
+## Estado de madurez de esta guía
+
+El recorrido SSH de generación y custodia GitHub ha sido ejecutado con éxito en Sabora S64, incluyendo recuperación del 403 de Codespaces. El controlador y otros materiales de host de la instalación actual tienen actas separadas; no se ha completado aún la instalación integral ni la aceptación de primer despliegue. Esta guía se ampliará a partir de evidencias de hitos reales y revisiones normativas, sin afirmar que los pasos pendientes sean ya un instalador automático probado. El script SSH permite cambiar propietario/repositorio/Issue/host/pin por parámetros; la aplicación y sus workflows todavía contienen referencias específicas que deben adaptarse y verificarse antes de reutilizarlos. No introducir nuevos workflows o servicios para duplicar los existentes.
