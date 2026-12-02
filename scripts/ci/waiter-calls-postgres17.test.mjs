@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {randomUUID,randomBytes,createHash,createECDH} from 'node:crypto';
+import {EventEmitter} from 'node:events';
+import {Readable} from 'node:stream';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {isDisposablePgModulePath} from './disposable-pg-module-path.mjs';
@@ -15,7 +17,7 @@ import {createCustomerCookieAuth,readCustomerCookie} from '../../apps/api/src/cu
 import {hashCustomerSessionToken} from '../../apps/api/src/customer-session.mjs';
 import {createCustomerSessionVerifier} from '../../apps/api/src/customer-session-verifier.mjs';
 import {registerPublishedCustomerFeatures} from '../../apps/api/src/published-customer-features.mjs';
-import {createFloorPushComposition,FLOOR_PUSH_ROUTINES} from '../../apps/api/src/floor-web-push.mjs';
+import {createFloorPushComposition,createFloorPushSender,FLOOR_PUSH_ROUTINES} from '../../apps/api/src/floor-web-push.mjs';
 import {assertWaiterCallRuntimeIdentity,createWaiterCallStaffIssuer,
  createWaiterCallComposition,registerWaiterCallHttp,
  WAITER_CALL_CUSTOMER_ROLE,WAITER_CALL_STAFF_ROLE}
@@ -33,7 +35,7 @@ const {Pool}=createRequire(import.meta.url)(pg);
 const Fastify=createRequire(new URL('../../apps/api/package.json',import.meta.url))('fastify');
 const {chromium}=await import(pathToFileURL(playwright).href);
 const admin=new Pool({connectionString:target,max:3,connectionTimeoutMillis:3000});
-test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table and durable attendance',
+test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table and durable attendance through push loss',
  {timeout:180_000},async()=>{
  const suffix=process.pid.toString(36),logins=['sabora_call_c_'+suffix,'sabora_call_s_'+suffix,'sabora_call_reader_'+suffix,'sabora_call_push_'+suffix];
  const [loginC,loginS,loginR,loginPush]=logins;
@@ -54,10 +56,42 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
  const chromeEndpoint='https://fcm.googleapis.com/fcm/send/fixture-waiter-a';
  const safariEndpoint='https://web.push.apple.com/fixture-waiter-b';
  const expiredEndpoint='https://fcm.googleapis.com/fcm/send/fixture-expired';
+ const removedEndpoint='https://web.push.apple.com/fixture-removed';
  const deliveries=[];
+ const failures=[];
+ let providerUnavailable=true,holdNext;
+ const sendToProvider=createFloorPushSender({connectHost:'sabora-egress',
+  ports:{'fcm.googleapis.com':15445,'web.push.apple.com':15446},
+  vapid:{publicKey,privateKey:Buffer.from(vapid.getPrivateKey('hex').padStart(64,'0'),'hex').toString('base64url'),
+   subject:'mailto:push@example.test'},
+  request(options,respond){
+   const request=new EventEmitter();
+   request.end=body=>{
+    const endpoint='https://'+options.hostname+options.path;
+    assert.equal(options.method,'POST');
+    assert.equal(options.headers.TTL,0);
+    assert.equal(options.headers.Urgency,'high');
+    assert.equal(options.headers['Content-Encoding'],'aes128gcm');
+    assert.equal(options.headers.Topic,deliveries.at(-1).payload.tag);
+    assert.ok(Buffer.isBuffer(body)&&!body.includes('occurrence'));
+    if(endpoint===safariEndpoint&&providerUnavailable){
+     request.emit('error',Error('fixture_route_unavailable'));return;
+    }
+    const response=Readable.from([]);
+    response.statusCode=endpoint===expiredEndpoint?410:endpoint===removedEndpoint?404:
+     providerUnavailable?429:201;
+    respond(response);
+   };
+   return request;
+  }});
  const send=async(subscription,payload)=>{
+  assert.deepEqual(Object.keys(payload).sort(),['kind','occurrence','tag']);
+  assert.match(payload.tag,/^[A-Za-z0-9_-]{32}$/);
+  assert.match(payload.occurrence,/^[A-Za-z0-9-]{1,36}$/);
   deliveries.push({endpoint:subscription.endpoint,payload});
-  return subscription.endpoint===expiredEndpoint?'gone':'accepted';
+  const held=holdNext;
+  if(held){holdNext=undefined;held.started.resolve();await held.release.promise;}
+  return sendToProvider(subscription,payload);
  };
  const pools=[];let api,browser,clientPreview,managementPreview;
  try{
@@ -114,10 +148,15 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   const cookieAuth=createCustomerCookieAuth({verifyCustomerSession:verify,
    revokeCustomerSession:async()=>false,allowedOrigin:origin});
   api=Fastify({logger:false,trustProxy:false});
-  const makePush=()=>createFloorPushComposition({pool:pools[3],expectedLogin:loginPush,origin:managementOrigin,publicKey,send});
+  const workers=[];
+  const makePush=()=>{
+   const worker=createFloorPushComposition({pool:pools[3],expectedLogin:loginPush,origin:managementOrigin,
+    publicKey,send,observeFailure:error=>failures.push(error.message)});
+   workers.push(worker);return worker;
+  };
   const push=makePush(),restarted=makePush();
   await push.readiness();
-  api.addHook('onClose',async()=>{await Promise.all([push.close(),restarted.close()]);});
+  api.addHook('onClose',async()=>{await Promise.all(workers.map(worker=>worker.close()));});
   passkey.register(api,{forRoles:passkeyGuard,features:{
    waiterCalls:true,tableChange:false,management:false,ownership:false,floorPush:true
   }});
@@ -196,12 +235,17 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   await managementContext.grantPermissions(['notifications'],{origin:managementOrigin});
   await managementContext.addInitScript(({endpoint,keys})=>{
    window.fixtureFloorVibrations=0;
+   const browserPermission=Object.getOwnPropertyDescriptor(Notification,'permission').get;
+   Object.defineProperty(Notification,'permission',{get:()=>window.fixtureFloorPushDenied?'denied':browserPermission.call(Notification)});
    Object.defineProperty(navigator,'vibrate',{value:()=>{window.fixtureFloorVibrations++;return true;}});
    const subscription={toJSON:()=>({endpoint,keys}),unsubscribe:async()=>{
     window.localStorage.removeItem('ci-push-device');return true;
    }};
    PushManager.prototype.getSubscription=async()=>window.localStorage.getItem('ci-push-device')?subscription:null;
-   PushManager.prototype.subscribe=async()=>{window.localStorage.setItem('ci-push-device','active');return subscription;};
+   PushManager.prototype.subscribe=async()=>{
+    if(window.fixtureFloorPushDenied)throw new DOMException('fixture permission denied','NotAllowedError');
+    window.localStorage.setItem('ci-push-device','active');return subscription;
+   };
   },{endpoint:chromeEndpoint,keys:{p256dh,auth}});
   const manager=await managementContext.newPage();
   await manager.setViewportSize({width:1200,height:900});
@@ -253,11 +297,17 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   assert.equal((await repeatedSummary).status(),200);
   assert.equal(await manager.evaluate(()=>window.fixtureFloorVibrations),1);
   assert.equal((await attend(waiterB,followupId)).statusCode,200);
+  await manager.evaluate(()=>{window.fixtureFloorPushDenied=true;});
+  await manager.getByRole('button',{name:'Activar avisos en este dispositivo'}).click();
+  await manager.getByRole('status').filter({hasText:'Los permisos del navegador bloquean los avisos.'}).waitFor();
+  assert.equal((await deviceAction(waiterA,'status',chromeEndpoint)).json().enabled,false);
+  await manager.evaluate(()=>{window.fixtureFloorPushDenied=false;});
   await manager.getByRole('button',{name:'Activar avisos en este dispositivo'}).click();
   await manager.getByRole('status').filter({hasText:'Avisos activos en este dispositivo.'}).waitFor();
   assert.equal((await deviceAction(waiterB,'enable',chromeEndpoint)).statusCode,409);
   assert.equal((await deviceAction(waiterB,'enable',safariEndpoint)).statusCode,200);
   assert.equal((await deviceAction(waiterB,'enable',expiredEndpoint)).statusCode,200);
+  assert.equal((await deviceAction(waiterB,'enable',removedEndpoint)).statusCode,200);
   const pushCall=randomUUID();
   assert.equal((await customerPost(pushCall)).statusCode,200);
   assert.equal((await customerPost(randomUUID(),otherToken)).json().id,pushCall);
@@ -266,21 +316,34 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   assert.ok((await pushState()).seconds<=0);
   push.start();restarted.start();
   await Promise.all([push.tick(),restarted.tick()]);
-  assert.deepEqual(deliveries.map(entry=>entry.endpoint).sort(),[chromeEndpoint,safariEndpoint,expiredEndpoint].sort());
+  assert.deepEqual(deliveries.map(entry=>entry.endpoint).sort(),[chromeEndpoint,safariEndpoint,expiredEndpoint,removedEndpoint].sort());
   const initialPayload=deliveries.find(entry=>entry.endpoint===chromeEndpoint).payload;
   assert.equal(initialPayload.kind,'call');
   const {seconds,fence}=await pushState();
   assert.ok(seconds>=29&&seconds<=30);
   assert.equal((await deviceAction(waiterB,'status',expiredEndpoint)).json().enabled,false);
-  await push.close();
+  assert.equal((await deviceAction(waiterB,'status',removedEndpoint)).json().enabled,false);
+  assert.equal((await deviceAction(waiterA,'status',chromeEndpoint)).json().enabled,true);
+  assert.equal((await deviceAction(waiterB,'status',safariEndpoint)).json().enabled,true);
+  assert.deepEqual(failures,['floor_push_delivery_failed','floor_push_delivery_failed']);
+  assert.equal((await customerGet()).json().id,pushCall);
+  assert.equal((await getStaff(waiterB)).json().items[0].id,pushCall);
   await restarted.tick();
-  assert.equal(deliveries.length,3);
+  assert.equal(deliveries.length,4);
   assert.equal((await pushState()).fence,fence);
-  await admin.query("UPDATE sabora.floor_push_schedule SET due_at=clock_timestamp()-interval '1 second' WHERE signal_id=$1",[pushCall]);
-  await restarted.tick();
-  assert.equal(deliveries.length,5);
+  await Promise.all([push.close(),restarted.close()]);
+  // Model several elapsed cycles without waiting minutes or touching the worker clock.
+  await admin.query("UPDATE sabora.floor_push_schedule SET due_at=clock_timestamp()-interval '2 minutes' WHERE signal_id=$1",[pushCall]);
+  providerUnavailable=false;
+  const recovered=makePush();
+  recovered.start();
+  await recovered.tick();
+  assert.deepEqual(deliveries.slice(4).map(entry=>entry.endpoint).sort(),[chromeEndpoint,safariEndpoint].sort());
+  await recovered.tick();
+  assert.equal(deliveries.length,6);
   assert.equal(deliveries.at(-1).payload.tag,initialPayload.tag);
   assert.notEqual(deliveries.at(-1).payload.occurrence,initialPayload.occurrence);
+  const displayedPayload=deliveries.slice(4).find(entry=>entry.endpoint===chromeEndpoint).payload;
   const protocol=await managementContext.newCDPSession(manager);
   const readyRegistration=new Promise(resolve=>protocol.on('ServiceWorker.workerRegistrationUpdated',({registrations})=>{
    const current=registrations.find(item=>item.scopeURL===managementOrigin+'/'&&!item.isDeleted);
@@ -290,7 +353,7 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   const registrationId=await readyRegistration;
   await manager.goto('about:blank');
   await protocol.send('ServiceWorker.deliverPushMessage',{origin:managementOrigin,registrationId,
-   data:JSON.stringify(initialPayload)});
+   data:JSON.stringify(displayedPayload)});
   await manager.goto(managementOrigin);
   await manager.waitForFunction(async tag=>{
    const worker=await navigator.serviceWorker.getRegistration();
@@ -299,10 +362,58 @@ test('CV-014 PG17 + Fastify + Chromium passkey login, one waiter call per table 
   await protocol.detach();
   await manager.getByRole('button',{name:'Ir a comandas'}).click();
   await manager.getByRole('button',{name:'Sala'}).click();
-  await manager.getByRole('button',{name:'Marcar atendida'}).click();
+  await manager.getByRole('button',{name:'Marcar atendida'}).waitFor();
+  const pendingSend={started:Promise.withResolvers(),release:Promise.withResolvers()};
+  holdNext=pendingSend;
+  await admin.query("UPDATE sabora.floor_push_schedule SET due_at=clock_timestamp()-interval '1 second' WHERE signal_id=$1",[pushCall]);
+  const inFlight=recovered.tick();
+  try{
+   await pendingSend.started.promise;
+   assert.equal((await attend(waiterB,pushCall)).json().state,'attended');
+  }finally{pendingSend.release.resolve();}
+  await inFlight;
+  await recovered.tick();
+  assert.equal(deliveries.length,7,'attendance must fence the next device, even though a POST was already in flight');
+  const worker=managementContext.serviceWorkers().find(entry=>entry.url()===managementOrigin+'/sw.js');
+  assert.ok(worker);
+  const reconciled=manager.waitForResponse(r=>r.url().endsWith('/api/v1/operations/waiter-calls'),{timeout:5000})
+   .then(response=>response.status(),error=>error);
+  assert.equal(await worker.evaluate(async tag=>{
+   let settled,closed=false;
+   const notification={tag:'sabora-floor-'+tag,close(){closed=true;}};
+   const click=new Event('notificationclick');
+   Object.defineProperties(click,{notification:{value:notification},waitUntil:{value:promise=>{settled=promise;}}});
+   self.dispatchEvent(click);
+   // Synthetic events lack the activation that a human click gives WindowClient.focus.
+   await settled.catch(error=>{if(error.name!=='InvalidAccessError')throw error;});
+   return closed;
+  },initialPayload.tag),true);
+  assert.equal(await reconciled,200,'notification click must re-read the server even when Comandas already displays the same route');
   await manager.getByText('No hay llamadas pendientes confirmadas.').waitFor();
+  assert.equal(await manager.getByRole('button',{name:'Marcar atendida'}).count(),0);
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM sabora.waiter_call_events WHERE call_id=$1',[pushCall])).rows[0].n,2);
+  await client.getByRole('button',{name:'Consultar llamada'}).click();
+  await client.getByText('Puedes avisar a sala',{exact:false}).waitFor();
   assert.equal(await pushState(),undefined);
-  await restarted.tick();assert.equal(deliveries.length,5);
+  await recovered.tick();assert.equal(deliveries.length,7);
+
+  const retiringCall=randomUUID(),nextSession=randomUUID();
+  assert.equal((await customerPost(retiringCall)).json().state,'pending');
+  await admin.query('UPDATE sabora.dining_tables SET session_id=$2 WHERE id=$1',[tableId,nextSession]);
+  assert.equal((await getStaff(waiterB)).json().items.length,0);
+  assert.equal((await admin.query('SELECT 1 FROM sabora.floor_push_schedule WHERE signal_id=$1',[retiringCall])).rowCount,0);
+  await recovered.tick();assert.equal(deliveries.length,7);
+  await admin.query(`INSERT INTO sabora.customer_table_visits
+   (table_id,session_id,customer_id,visit_key,actor_id,authorized_qr_version,granted_at,expires_at)
+   VALUES($1,$2,$3,$4,$5,1,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')`,
+   [tableId,nextSession,customerId,visitKey+'C',customerId]);
+  const nextCall=randomUUID();
+  assert.equal((await customerPost(nextCall)).json().state,'pending');
+  assert.equal((await customerPost(randomUUID())).json().id,nextCall);
+  await recovered.tick();
+  assert.deepEqual(deliveries.slice(7).map(entry=>entry.endpoint).sort(),[chromeEndpoint,safariEndpoint].sort());
+  assert.notEqual(deliveries.at(-1).payload.tag,initialPayload.tag);
+  assert.equal((await attend(waiterB,nextCall)).statusCode,200);
   await admin.query("UPDATE sabora.staff_members SET state='suspended' WHERE user_id=$1",[waiterB]);
   assert.equal((await admin.query('SELECT count(*)::int AS n FROM sabora.floor_push_subscriptions WHERE staff_id=$1',[waiterB])).rows[0].n,0);
   await manager.getByRole('button',{name:'Cerrar sesión'}).click();

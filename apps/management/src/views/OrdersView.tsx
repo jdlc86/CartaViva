@@ -3,6 +3,7 @@ import {Icon} from '../components/Icon';
 import {ConnectionNotice, EmptyState, LockedButton, PageHeader, StatusBadge} from '../components/Primitives';
 import {OrderOperationsGatewayError, type H6OperationEvent, type OrderOperationsGateway, type PendingWaiterCall} from '../order-operations-gateway.js';
 import {createIncidentOperationAttempts} from '../incident-operation-attempts.js';
+import {isFloorNotificationOpen} from '../floor-push';
 import {
   groupOrderBoard,
   nextOrderLineAction,
@@ -153,6 +154,19 @@ export function OrdersView({gateway = null}: {gateway?: OrderOperationsGateway |
     void load();
     return () => { readEpoch.current += 1; };
   }, [load]);
+
+  useEffect(() => {
+    const worker = navigator.serviceWorker;
+    if (!worker) return;
+    const reconcile = (event: MessageEvent) => {
+      if (!isFloorNotificationOpen(event)) return;
+      setWaiterCalls(null);
+      void loadWaiterCalls();
+      void load();
+    };
+    worker.addEventListener('message', reconcile);
+    return () => worker.removeEventListener('message', reconcile);
+  }, [load, loadWaiterCalls]);
 
   useEffect(() => {
     if (!gateway) { setEventState('disconnected'); return; }

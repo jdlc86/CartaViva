@@ -23,7 +23,7 @@ import {createRootSecurityGateway,readRootEmailVerification,type RootSecurityGat
 import {ConfigurationView} from './views/ConfigurationView';
 import {FloorAlerts} from './views/FloorAlerts';
 import {FloorPushSettings} from './views/FloorPushSettings';
-import {clearFloorPushForSignOut} from './floor-push';
+import {clearFloorPushForSignOut,isFloorNotificationOpen} from './floor-push';
 import {TablesView} from './views/TablesView';
 import type {TableChangeQueueGateway} from './views/TableChangeRequestsPanel';
 import {TeamView} from './views/TeamView';
@@ -562,6 +562,12 @@ function startStaffLogin(element: HTMLElement, rootEmailProof: string|null) {
 }
 
 if (typeof document !== 'undefined') {
+  navigator.serviceWorker?.addEventListener('message', event => {
+    const ordersHash = toManagementHash('comandas');
+    if (isFloorNotificationOpen(event) && window.location.hash !== ordersHash) {
+      window.location.hash = ordersHash;
+    }
+  });
   const element = document.getElementById('root');
   const rootRecovery=element&&distributedManagement?takeRootRecoveryInvitation():null;
   if(element&&rootRecovery){

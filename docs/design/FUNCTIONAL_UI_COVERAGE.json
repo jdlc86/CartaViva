@@ -253,7 +253,7 @@
           "marker": "ServiceWorker.deliverPushMessage"
         }
       ],
-      "note": "H1-B/F07. Agenda durable de avisos de sala, entrega inmediata y cada 30 s, cese al atender, Web Push opt-in por dispositivo y vibración local cuando el dispositivo no está suscrito. El ensayo utiliza proveedores simulados. Véase SABORA_S55_H1_INTEGRATED_CLOSURE_2026-11-27.md."
+      "note": "H1-B/F07. Agenda durable de avisos de sala, entrega inmediata y cada 30 s, cese al atender, Web Push opt-in por dispositivo y vibración local cuando el dispositivo no está suscrito. S66 añade al ensayo existente la caída y recuperación de los proveedores simulados, el cese durante un envío en vuelo y la reconciliación al abrir un aviso antiguo. La entrega física y la aceptación propietaria siguen pendientes. Véase SABORA_S65_INTEGRAL_FIRST_RELEASE_RESULTS_2026-12-02.md."
     },
     {
       "id": "H1-C-cambio-mesa",
