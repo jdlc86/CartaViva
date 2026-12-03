@@ -136,6 +136,41 @@ const logGuard=`DO $s55_logging$ BEGIN
  THEN RAISE EXCEPTION 'sabora_h1_provision_log_policy_denied'; END IF;
 END; $s55_logging$;`;
 
+// S68 accepts residual provider-side custody uncertainty only for the
+// approved fictitious first test. Keep strict admission the default.
+export const H1_R6_FIRST_TEST_ACCEPTANCE='owner-accepted-first-test-r6-s68';
+export const H1_R6_VERIFIED_CUSTODY='verified-by-authorized-operator';
+const firstTestHostedLogGuard=`DO $s68_logging$ BEGIN
+ IF pg_catalog.current_setting('log_statement') <> 'ddl'
+ OR pg_catalog.current_setting('log_min_messages') NOT IN ('warning','error')
+ OR pg_catalog.current_setting('log_min_error_statement') <> 'error'
+ OR pg_catalog.current_setting('log_destination') <> 'csvlog'
+ OR pg_catalog.current_setting('log_error_verbosity') <> 'default'
+ OR pg_catalog.current_setting('log_parameter_max_length') NOT IN ('-1','0')
+ OR pg_catalog.current_setting('log_parameter_max_length_on_error') <> '0'
+ OR pg_catalog.current_setting('log_min_duration_statement') <> '-1'
+ OR pg_catalog.current_setting('log_min_duration_sample') <> '-1'
+ OR pg_catalog.current_setting('log_transaction_sample_rate') <> '0'
+ OR pg_catalog.current_setting('log_duration') <> 'off'
+ OR pg_catalog.current_setting('debug_print_parse') <> 'off'
+ OR pg_catalog.current_setting('debug_print_rewritten') <> 'off'
+ OR pg_catalog.current_setting('debug_print_plan') <> 'off'
+ OR coalesce(nullif(pg_catalog.current_setting('pgaudit.log',true),''),'none') <> 'none'
+ OR coalesce(pg_catalog.current_setting('pgaudit.role',true),'') <> ''
+ OR coalesce(nullif(pg_catalog.current_setting('pg_stat_statements.track',true),''),'none') NOT IN ('none','top')
+ OR coalesce(nullif(pg_catalog.current_setting('auto_explain.log_min_duration',true),''),'-1') NOT IN ('-1','10s')
+ OR coalesce(nullif(pg_catalog.current_setting('auto_explain.log_nested_statements',true),''),'off') <> 'off'
+ OR coalesce(nullif(pg_catalog.current_setting('auto_explain.log_analyze',true),''),'off') <> 'off'
+ THEN RAISE EXCEPTION 'sabora_h1_provision_log_policy_denied'; END IF;
+END; $s68_logging$;`;
+
+export function selectH1ProvisionLogGuard(custody=H1_R6_VERIFIED_CUSTODY){
+ if(custody===H1_R6_VERIFIED_CUSTODY)return logGuard;
+ if(custody===H1_R6_FIRST_TEST_ACCEPTANCE)return firstTestHostedLogGuard;
+ fail();
+}
+
+
 const temporaryWriters=`CREATE PROCEDURE pg_temp.sabora_h1_set_password(target name, verifier text)
  LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $s55_password$
 BEGIN
@@ -215,7 +250,7 @@ END; $s55_role$;`).join('\n');
 
 // Exact stage credentials in memory only. Static SQL and private Bind values
 // are separate. All 9 LOGINs and 6 HMAC rows commit together.
-export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now(),{continuityGuard=''}={}){
+export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now(),{continuityGuard='',logCustody=H1_R6_VERIFIED_CUSTODY}={}){
  if(inventory?.project!=='sabora'||inventory.genesisFictitiousOnly!==true||!validSlots(inventory.slots,fullPaths)||
   !newSlots.every(s=>{const x=inventory.slots.find(r=>r.slot===s.slot);return x.login===s.login&&x.role===s.role&&x.passwordRef===s.passwordRef;})||
   typeof inventory.validUntil!=='string'||!Number.isFinite(Date.parse(inventory.validUntil))||
@@ -256,7 +291,7 @@ DO $s55_provision$ BEGIN
   IS DISTINCT FROM ${jsonSql(H1_DELTA_LEDGER)}
  THEN RAISE EXCEPTION 'sabora_h1_runtime_provision_preflight'; END IF;
 END; $s55_provision$;
-${logGuard}
+${selectH1ProvisionLogGuard(logCustody)}
 ${continuityGuard}
 ${create}
 GRANT USAGE ON SCHEMA sabora TO ${newSlots.map(s=>s.login).join(',')};

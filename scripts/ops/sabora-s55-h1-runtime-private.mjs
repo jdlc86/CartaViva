@@ -8,7 +8,7 @@ import {assertCustodian,loadPrivateFile,writePrivateReceipt,runReviewedGit,REPO,
  from '../ci/sabora-s46-dba-readonly.mjs';
 import {sha256} from './sabora-release-protected-store.mjs';
 import {stableStringify} from '../ci/sabora-release-governor.mjs';
-import {prepareH1RuntimeMaterial,h1RuntimeSecretRefs,h1SqlSecretRefs,buildH1RuntimeProvisionPlan,renderH1RuntimeProvisionStdin}
+import {prepareH1RuntimeMaterial,h1RuntimeSecretRefs,h1SqlSecretRefs,buildH1RuntimeProvisionPlan,renderH1RuntimeProvisionStdin,H1_R6_FIRST_TEST_ACCEPTANCE,H1_R6_VERIFIED_CUSTODY}
  from './sabora-s55-h1-runtime-provision.mjs';
 import {assertH1DeltaApproval,assertNoH1DeltaAttempt,buildH1ContinuityCatalogGuard,verifyH1DeltaSqlFiles,
  hostedH1SessionGuard,prepareH1DbaContext,runH1DbaSql} from './sabora-s55-h1-delta.mjs';
@@ -284,9 +284,12 @@ function provision(root,env){
  const sha=checkout(root,env),output=env.SABORA_S46_OUTPUT_DIR;
  assertH1DeltaApproval(env,sha,'explicit-first-test-h1-runtime-provision');
  assertNoH1ProvisionAttempt(output,sha,H1_EVIDENCE_SOURCE_SHA);
- if(env.SABORA_S55_SECRET_LOG_CUSTODY!=='verified-by-authorized-operator')
+ const logCustody=env.SABORA_S55_SECRET_LOG_CUSTODY;
+ if(![H1_R6_VERIFIED_CUSTODY,H1_R6_FIRST_TEST_ACCEPTANCE].includes(logCustody))
   stop('private_stage_or_log_custody_not_authorized');
  const evidence=readH1ReleaseEvidence(output,sha,env);
+ if(logCustody===H1_R6_FIRST_TEST_ACCEPTANCE&&!evidence.continuity)
+  stop('first_test_r6_acceptance_requires_continuity');
  const {stage}=evidence;
  if(!evidence.continuity)verifyH1DeltaSqlFiles(root);
  const context=prepareH1DbaContext(root,env,'explicit-first-test-h1-runtime-provision');
@@ -294,9 +297,9 @@ function provision(root,env){
  const continuityGuard=continuityCatalogGuard(root,env,evidence,context);
  // The existing DBA runner sends this stream only through private stdin.
  const plan=buildH1RuntimeProvisionPlan(stage.inventory,
-  Object.fromEntries(h1SqlSecretRefs(stage.inventory).map(ref=>[ref,stage.secrets[ref]])),undefined,{continuityGuard});
+  Object.fromEntries(h1SqlSecretRefs(stage.inventory).map(ref=>[ref,stage.secrets[ref]])),undefined,{continuityGuard,logCustody});
  plan.before=hostedH1SessionGuard(context.expected.databaseIdentitySha256)+plan.before;
- const record={...transition,startedAt:new Date().toISOString()};
+ const record={...transition,logCustody,startedAt:new Date().toISOString()};
  executeH1ProvisionOnce({output,record,stdin:renderH1RuntimeProvisionStdin(plan),execute:stdin=>runH1DbaSql(context,stdin)});
  process.stdout.write('sabora_h1_runtime_provision_verified:not_installed\n');
 }
