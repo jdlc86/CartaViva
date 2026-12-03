@@ -20,11 +20,11 @@ export const fixtureBaseInventory={
   passwordRef:'sql_password_'+String(index).padStart(2,'0')
  }))
 };
-export function fixtureCv005Files(){
+export function fixtureCv005Files({stageInventory=JSON.stringify({...fixtureBaseInventory,
+ slots:[...fixtureBaseInventory.slots,...Array(9).fill(null)]}),stageReceipt=JSON.stringify({
+ schema:'sabora-h1-runtime-stage/v1',repository:REPO,projectId:PROJECT_ID,
+ releaseSha:H1_EVIDENCE_SOURCE_SHA,inventorySha256:sha256(stageInventory)})}={}){
  const inventory=JSON.stringify(fixtureBaseInventory);
- const stageInventory=JSON.stringify({...fixtureBaseInventory,slots:[...fixtureBaseInventory.slots,...Array(9).fill(null)]});
- const stageReceipt=JSON.stringify({schema:'sabora-h1-runtime-stage/v1',repository:REPO,projectId:PROJECT_ID,
-  releaseSha:H1_EVIDENCE_SOURCE_SHA,inventorySha256:sha256(stageInventory)});
  const approval=JSON.stringify({
   schema:'sabora-h1-cv005-admission/v1',repository:REPO,projectId:PROJECT_ID,sourceSha:H1_EVIDENCE_SOURCE_SHA,targetSha:fixtureSha,
   ...fixtureDatabase,genesisResultSha256:fixtureGenesis.sqlResultSha256,originalInventorySha256:sha256(inventory),

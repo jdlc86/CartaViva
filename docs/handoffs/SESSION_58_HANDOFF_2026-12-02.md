@@ -112,3 +112,7 @@ Se corrigió el clic de notificación en el cliente existente para volver a cons
 ## 16. S66 — continuidad §18 y revisión previa a la integración
 
 El Draft #100 incorpora un vínculo candidato para un único destino sobre los dos recibos de las 103+15 migraciones y el material §12 históricos. Revisión independiente de todo el diff y aprobación material pendientes. La CI del Draft corresponde al candidato. El eventual main exige certificación y paquetes propios antes de operar. Seguir el mismo runbook, preservar la reserva condicionada y R6 y solicitar las autorizaciones exactas cuando existan sus precondiciones. [Decisión propietaria](https://github.com/jdlc86/CartaViva/issues/97#issuecomment-7364304818) · [Matriz de revisión](../reviews/SABORA_S65_INTEGRAL_FIRST_RELEASE_RESULTS_2026-12-02.md#continuidad-de-evidencias-y-revisión-integral-del-pr-100-03-12-2026).
+
+## 17. S66 — P1 y diagnóstico CSV de R6
+
+La revisión independiente identificó P1. El candidato de cierre recupera la frontera CV005 antes de provisión y ROOT bajo el lock existente e incorpora el diagnóstico de CSV al mismo ensayo PG17. La revalidación independiente del diff corregido y la aprobación material siguen pendientes. El perfil alojado continúa en STOP hasta respuesta del proveedor y evidencia autorizada de custodia. [Informe y límites](../reviews/SABORA_S65_INTEGRAL_FIRST_RELEASE_RESULTS_2026-12-02.md#cierre-p1-y-diagnóstico-r6-csv-03-12-2026).

@@ -184,6 +184,35 @@ export function renderH1RuntimeProvisionStdin({before,bindings,after}){
 \set SHOW_CONTEXT never`,before,...calls,after].join('\n');
 }
 
+export const H1_RUNTIME_CATALOG_SQL=H1_RUNTIME_ROLES.map(s=>`DO $s55_role$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname='${s.login}'
+  AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
+  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
+   WHERE (membership.roleid=r.oid OR membership.member=r.oid)
+    AND NOT (membership.roleid=r.oid AND (${CV005_BOOTSTRAP_GRANT})))
+  AND has_schema_privilege(r.oid,'sabora','USAGE') AND NOT has_schema_privilege(r.oid,'sabora','CREATE')
+  AND NOT has_database_privilege(r.oid,current_database(),'CREATE')
+  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='sabora' AND c.relkind IN ('r','p','v','m','f') AND
+    (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+     OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='sabora' AND c.relkind='S' AND has_sequence_privilege(r.oid,c.oid,'USAGE,SELECT,UPDATE'))
+  AND (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='sabora' AND has_function_privilege(r.oid,p.oid,'EXECUTE'))=${s.routines.length}
+  ${s.routines.map(([sig,role])=>`AND EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_roles o ON o.oid=p.proowner
+    WHERE p.oid='${sig}'::regprocedure AND p.prosecdef AND o.rolname='${role}'
+     AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']::text[]
+     AND NOT (o.rolcanlogin OR o.rolinherit OR o.rolsuper OR o.rolbypassrls OR o.rolcreaterole OR o.rolcreatedb OR o.rolreplication)
+     AND NOT has_schema_privilege(o.oid,'sabora','CREATE')
+     AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
+       WHERE (membership.roleid=o.oid OR membership.member=o.oid)
+        AND NOT (membership.roleid=o.oid AND (${CV005_BOOTSTRAP_GRANT})))
+     AND has_function_privilege(r.oid,p.oid,'EXECUTE')
+     AND NOT has_function_privilege(r.oid,p.oid,'EXECUTE WITH GRANT OPTION'))`).join('\n  ')})
+ THEN RAISE EXCEPTION 'sabora_h1_runtime_role_rejected'; END IF;
+END; $s55_role$;`).join('\n');
+
 // Exact stage credentials in memory only. Static SQL and private Bind values
 // are separate. All 9 LOGINs and 6 HMAC rows commit together.
 export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now(),{continuityGuard=''}={}){
@@ -212,34 +241,6 @@ export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now(),{co
   bytes.fill(0);
   return bind;
  });
- const checks=H1_RUNTIME_ROLES.map(s=>`DO $s55_role$ BEGIN
- IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname='${s.login}'
-  AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
-  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
-   WHERE (membership.roleid=r.oid OR membership.member=r.oid)
-    AND NOT (membership.roleid=r.oid AND (${CV005_BOOTSTRAP_GRANT})))
-  AND has_schema_privilege(r.oid,'sabora','USAGE') AND NOT has_schema_privilege(r.oid,'sabora','CREATE')
-  AND NOT has_database_privilege(r.oid,current_database(),'CREATE')
-  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-   WHERE n.nspname='sabora' AND c.relkind IN ('r','p','v','m','f') AND
-    (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-     OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
-  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-   WHERE n.nspname='sabora' AND c.relkind='S' AND has_sequence_privilege(r.oid,c.oid,'USAGE,SELECT,UPDATE'))
-  AND (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-   WHERE n.nspname='sabora' AND has_function_privilege(r.oid,p.oid,'EXECUTE'))=${s.routines.length}
-  ${s.routines.map(([sig,role])=>`AND EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_roles o ON o.oid=p.proowner
-    WHERE p.oid='${sig}'::regprocedure AND p.prosecdef AND o.rolname='${role}'
-     AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']::text[]
-     AND NOT (o.rolcanlogin OR o.rolinherit OR o.rolsuper OR o.rolbypassrls OR o.rolcreaterole OR o.rolcreatedb OR o.rolreplication)
-     AND NOT has_schema_privilege(o.oid,'sabora','CREATE')
-     AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
-       WHERE (membership.roleid=o.oid OR membership.member=o.oid)
-        AND NOT (membership.roleid=o.oid AND (${CV005_BOOTSTRAP_GRANT})))
-     AND has_function_privilege(r.oid,p.oid,'EXECUTE')
-     AND NOT has_function_privilege(r.oid,p.oid,'EXECUTE WITH GRANT OPTION'))`).join('\n  ')})
- THEN RAISE EXCEPTION 'sabora_h1_runtime_role_rejected'; END IF;
-END; $s55_role$;`).join('\n');
  const before=`BEGIN;
 DO $s55_provision$ BEGIN
  IF NOT pg_catalog.pg_try_advisory_xact_lock(513046,1)
@@ -266,7 +267,7 @@ ${temporaryWriters}
 `;
  const after=`DROP PROCEDURE pg_temp.sabora_h1_set_password(name,text);
 DROP PROCEDURE pg_temp.sabora_h1_store_signer(text,text,timestamptz,text);
-${checks}
+${H1_RUNTIME_CATALOG_SQL}
 COMMIT;
 SELECT 'sabora_h1_runtime_provision_verified';
 `;

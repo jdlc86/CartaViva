@@ -12,7 +12,7 @@ import {prepareH1RuntimeMaterial,h1RuntimeSecretRefs,h1SqlSecretRefs,buildH1Runt
  from './sabora-s55-h1-runtime-provision.mjs';
 import {assertH1DeltaApproval,assertNoH1DeltaAttempt,buildH1ContinuityCatalogGuard,verifyH1DeltaSqlFiles,
  hostedH1SessionGuard,prepareH1DbaContext,runH1DbaSql} from './sabora-s55-h1-delta.mjs';
-import {H1_EVIDENCE_SOURCE_SHA} from './sabora-s55-h1-cv005-admission.mjs';
+import {H1_EVIDENCE_SOURCE_SHA,readH1Cv005Admission} from './sabora-s55-h1-cv005-admission.mjs';
 import {assertH1ContinuitySubject,H1_DELTA_LEDGER_SHA256,H1_DELTA_MANIFEST_SHA256,readH1ReleaseContinuity,
  verifyH1DeltaResult,verifyH1ReleaseContinuity} from './sabora-release-sql-delta.mjs';
 import {buildInitialRootGrantSql,createInitialRootAuthOperator,createInitialRootGrant,
@@ -138,7 +138,7 @@ async function issueRootGrant(root,env){
  const transition=verifyH1ReleaseEvidence(evidence,context);
  verifyH1ProvisionResult(provision,transition,sha256(provisionBytes),env.SABORA_S55_APPROVED_RUNTIME_RESULT_SHA256);
  const {stage,prepared}=evidence;
- const continuityGuard=evidence.continuity?buildH1ContinuityCatalogGuard(root):'';
+ const continuityGuard=continuityCatalogGuard(root,env,evidence,context,{provisioned:true});
  const refs=stage.inventory.staffIdentity.secrets;
  const provider=createInitialRootAuthOperator({secretKey:stage.secrets[refs.authAdmin],
   email:stage.secrets[refs.rootAuthEmail],intentId:prepared.intentId});
@@ -274,6 +274,12 @@ export function executeH1ProvisionOnce({output,record,stdin,execute}){
  if(!good)stop('result_unknown_reconcile_no_retry');
 }
 
+function continuityCatalogGuard(root,env,{continuity},context,{provisioned=false}={}){
+ if(!continuity)return '';
+ const admission=readH1Cv005Admission({...context,sha:continuity.sourceSha},env.SABORA_S55_APPROVED_CV005_ADMISSION_SHA256);
+ return buildH1ContinuityCatalogGuard(root,{admission,provisioned});
+}
+
 function provision(root,env){
  const sha=checkout(root,env),output=env.SABORA_S46_OUTPUT_DIR;
  assertH1DeltaApproval(env,sha,'explicit-first-test-h1-runtime-provision');
@@ -282,10 +288,10 @@ function provision(root,env){
   stop('private_stage_or_log_custody_not_authorized');
  const evidence=readH1ReleaseEvidence(output,sha,env);
  const {stage}=evidence;
- const continuityGuard=evidence.continuity?buildH1ContinuityCatalogGuard(root):'';
  if(!evidence.continuity)verifyH1DeltaSqlFiles(root);
  const context=prepareH1DbaContext(root,env,'explicit-first-test-h1-runtime-provision');
  const transition=verifyH1ReleaseEvidence(evidence,context);
+ const continuityGuard=continuityCatalogGuard(root,env,evidence,context);
  // The existing DBA runner sends this stream only through private stdin.
  const plan=buildH1RuntimeProvisionPlan(stage.inventory,
   Object.fromEntries(h1SqlSecretRefs(stage.inventory).map(ref=>[ref,stage.secrets[ref]])),undefined,{continuityGuard});
