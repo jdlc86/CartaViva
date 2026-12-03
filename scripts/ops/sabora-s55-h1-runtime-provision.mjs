@@ -186,7 +186,7 @@ export function renderH1RuntimeProvisionStdin({before,bindings,after}){
 
 // Exact stage credentials in memory only. Static SQL and private Bind values
 // are separate. All 9 LOGINs and 6 HMAC rows commit together.
-export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now()){
+export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now(),{continuityGuard=''}={}){
  if(inventory?.project!=='sabora'||inventory.genesisFictitiousOnly!==true||!validSlots(inventory.slots,fullPaths)||
   !newSlots.every(s=>{const x=inventory.slots.find(r=>r.slot===s.slot);return x.login===s.login&&x.role===s.role&&x.passwordRef===s.passwordRef;})||
   typeof inventory.validUntil!=='string'||!Number.isFinite(Date.parse(inventory.validUntil))||
@@ -256,6 +256,7 @@ DO $s55_provision$ BEGIN
  THEN RAISE EXCEPTION 'sabora_h1_runtime_provision_preflight'; END IF;
 END; $s55_provision$;
 ${logGuard}
+${continuityGuard}
 ${create}
 GRANT USAGE ON SCHEMA sabora TO ${newSlots.map(s=>s.login).join(',')};
 ${owners.map(o=>'GRANT '+o+' TO CURRENT_USER WITH SET TRUE, INHERIT TRUE;').join('\n')}

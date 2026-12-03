@@ -605,10 +605,12 @@ import {H1_RUNTIME_ROLES,prepareH1RuntimeMaterial,h1SqlSecretRefs,buildH1Runtime
 import {executeH1ProvisionOnce,readH1PrivateStage,writeH1PrivateStage,readH1ReleaseEvidence,verifyH1ReleaseEvidence,verifyH1ProvisionResult}
  from './scripts/ops/sabora-s55-h1-runtime-private.mjs';
 import {createInitialRootGrant,buildInitialRootGrantSql,readInitialRootGrantResult} from './scripts/ops/sabora-s55-root-bootstrap.mjs';
+import {buildH1ContinuityCatalogGuard} from './scripts/ops/sabora-s55-h1-delta.mjs';
 import {H1_EVIDENCE_SOURCE_SHA} from './scripts/ops/sabora-s55-h1-cv005-admission.mjs';
 import {sha256} from './scripts/ops/sabora-release-protected-store.mjs';
 import {PROJECT_ID,writePrivateReceipt} from './scripts/ci/sabora-s46-dba-readonly.mjs';
-import {fixtureBaseInventory,fixtureTransition,fixtureSha} from './scripts/ci/sabora-s55-h1-r8-fixture.mjs';
+import {fixtureBaseInventory,fixtureTransition,fixtureH1Continuity,fixtureSha,fixtureDestinationSha}
+ from './scripts/ci/sabora-s55-h1-r8-fixture.mjs';
 const {SABORA_CI_H1_CONTAINER:c,SABORA_CI_H1_DB:d,SABORA_CI_H1_DBA:dba}=process.env;
 const base={...fixtureBaseInventory,validUntil:new Date(Date.now()+3600000).toISOString()};
 const material=prepareH1RuntimeMaterial(base,{
@@ -713,35 +715,64 @@ if(process.platform!=='win32'){
   writePrivateReceipt(join(output,'h1-provision-binding-'+fixtureSha+'.json'),evidence.bindingBytes);
   assert.throws(()=>readH1ReleaseEvidence(output,fixtureSha,approvals),{code:'ENOENT'});
   writePrivateReceipt(join(output,'sql-h1-delta-'+fixtureSha+'.json'),deltaBytes);
-  const readTransition=()=>verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureSha,approvals),context);
+  assert.equal(verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureSha,approvals),context).releaseSha,fixtureSha);
+  assert.throws(()=>readH1ReleaseEvidence(output,fixtureDestinationSha,approvals),/ENOENT/);
+  const continuity=fixtureH1Continuity({...context,sourceSha:fixtureSha,targetSha:fixtureDestinationSha,
+   provisionBindingSha256:evidence.approvedDigest,rootSubjectId:prepared.subjectId,deltaBytes});
+  const continuityPath=join(output,'h1-release-continuity-'+fixtureDestinationSha+'.json');
+  const continuityBytes=Buffer.from(JSON.stringify(continuity));
+  const continuation={...approvals,SABORA_S55_APPROVED_RELEASE_CONTINUITY_SHA256:sha256(continuityBytes)};
+  const readTransition=(env=continuation)=>verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureDestinationSha,env),context);
+  assert.throws(()=>readTransition(),/ENOENT/);
+  writePrivateReceipt(continuityPath,continuityBytes);
+  assert.throws(()=>readTransition({...continuation,SABORA_S55_APPROVED_RELEASE_CONTINUITY_SHA256:'2'.repeat(64)}),
+   /h1_continuity_digest/);
+  assert.throws(()=>readTransition({...continuation,SABORA_S55_APPROVED_PROVISION_BINDING_SHA256:'2'.repeat(64)}),
+   /provision_binding_not_authorized/);
+  const uncertainDelta=join(output,'sql-h1-delta-unknown-'+fixtureSha+'.json');
+  writePrivateReceipt(uncertainDelta,'{}');
+  assert.throws(()=>readTransition(),/previous_attempt/);
+  rmSync(uncertainDelta);
   const transition=readTransition();
+  assert.equal(transition.deltaSourceSha,fixtureSha);
+  assert.equal(transition.releaseSha,fixtureDestinationSha);
+  const continuityGuard=buildH1ContinuityCatalogGuard(process.cwd());
+  const drift=run(dba,'BEGIN; ALTER TABLE sabora.restaurant_settings NO FORCE ROW LEVEL SECURITY;\n'+continuityGuard+'ROLLBACK;');
+  assert.notEqual(drift.status,0);
+  assert.match(drift.stderr,/sabora_h1_continuity_catalog/);
+  assert.equal(ledger(),initialLedger);
+  const continuityInput=renderH1RuntimeProvisionStdin(buildH1RuntimeProvisionPlan(inventory,secrets,undefined,{continuityGuard}));
   const record={...transition,startedAt:new Date().toISOString()};
   const uncertain=mkdtempSync(join(output,'lost-'));
   let actual;
-  assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record,stdin:input,execute:script=>{
+  assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record,stdin:continuityInput,execute:script=>{
    actual=execute(script); // Exactly one PG17 provision. This consumer loses the acknowledgement.
    return {status:null,stdout:''};
   }}),/result_unknown_reconcile_no_retry/);
-  const receipt=JSON.parse(readFileSync(join(uncertain,'h1-runtime-result-'+fixtureSha+'.json'),'utf8'));
+  const receipt=JSON.parse(readFileSync(join(uncertain,'h1-runtime-result-'+fixtureDestinationSha+'.json'),'utf8'));
   assert.equal(receipt.status,'unknown-stop-reconcile');
   assert.equal(receipt.addedLogins,null);
   assert.throws(()=>verifyH1ProvisionResult(receipt,transition,'b'.repeat(64),'b'.repeat(64)),/root_grant_provision_mismatch/);
   assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record:{...record,releaseSha:'c'.repeat(40),
    evidenceSourceSha:record.releaseSha},stdin:input,execute:()=>assert.fail('automatic replay')}),/previous_attempt/);
   // Alternate observation of the same PostgreSQL result, with acknowledgement.
-  executeH1ProvisionOnce({output,record,stdin:input,execute:()=>actual});
-  const provisionBytes=readFileSync(join(output,'h1-runtime-result-'+fixtureSha+'.json'));
+  executeH1ProvisionOnce({output,record,stdin:continuityInput,execute:()=>actual});
+  const provisionBytes=readFileSync(join(output,'h1-runtime-result-'+fixtureDestinationSha+'.json'));
   const rootTransition=readTransition();
   verifyH1ProvisionResult(JSON.parse(provisionBytes),rootTransition,sha256(provisionBytes),sha256(provisionBytes));
+  assert.throws(()=>verifyH1ProvisionResult(JSON.parse(provisionBytes),{...rootTransition,deltaSourceSha:fixtureDestinationSha},
+   sha256(provisionBytes),sha256(provisionBytes)),/root_grant_provision_mismatch/);
   // Remove only the staff row inserted for the earlier synthetic preflight.
   sql(dba,"DELETE FROM sabora.staff_members WHERE user_id='a51a0000-0000-4000-8000-000000000001';");
   const grant=createInitialRootGrant(rootTransition.rootSubjectId);
-  assert.equal(readInitialRootGrantResult(sql(dba,buildInitialRootGrantSql(grant))).phase,'enroll');
+  assert.equal(readInitialRootGrantResult(sql(dba,buildInitialRootGrantSql(grant,{continuityGuard}))).phase,'enroll');
   assert.equal(sql(dba,"SELECT expected_user_id::text FROM sabora.root_bootstrap_grants"),rootTransition.rootSubjectId);
-  const duplicate=run(dba,buildInitialRootGrantSql(createInitialRootGrant(rootTransition.rootSubjectId)));
+  const duplicate=run(dba,buildInitialRootGrantSql(createInitialRootGrant(rootTransition.rootSubjectId),{continuityGuard}));
   assert.notEqual(duplicate.status,0);
   assert.match(duplicate.stderr,/root_initial_issuance_conflict/);
-  console.log('sabora_h1_r8_final_delta_historical_stage_provision_root_verified');
+  assert.deepEqual(readFileSync(join(output,'sql-h1-delta-'+fixtureSha+'.json')),deltaBytes);
+  assert.deepEqual(readFileSync(join(output,'h1-provision-binding-'+fixtureSha+'.json')),evidence.bindingBytes);
+  console.log('sabora_h1_s66_original_delta_binding_continuity_provision_root_verified');
  }finally{rmSync(output,{recursive:true,force:true});}
 }else execute(input);
 assert.equal(ledger(),initialLedger);

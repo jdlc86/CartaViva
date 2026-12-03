@@ -4,6 +4,23 @@
 
 ## S66 — resiliencia de Web Push y puesta en servicio
 
+### Continuidad de evidencias y revisión integral del PR #100 (03-12-2026)
+
+§18 autoriza preparar un candidato para integrar S66 antes del primer ensayo. El diseño añade un documento común para un destino exacto y preserva los recibos originales de las 103+15 migraciones y el vínculo privado §12. Provisión H1 y ROOT cotejan el vínculo original, sujeto, DB/TLS y deltas; vuelven a verificar ambos ledgers y el catálogo bajo lock antes de escribir. V2 coteja los mismos bytes bajo custodia root, el SHA instalado y el sujeto del manifiesto de activación. La intención de provisión se hace exclusiva para el stage original y V2 conserva el consumo durable. Los estados de §11/R6 y §17 siguen vigentes. [Decisión](https://github.com/jdlc86/CartaViva/issues/97#issuecomment-7364304818) · [Contrato y custodia](../runbooks/SABORA_S58_RELEASE_V2_RUNBOOK.md#continuidad-s66-candidata-bajo-v2-18).
+
+La revisión independiente debe comparar **todo el Draft #100** contra `ac45fef46e076d8627e73407425fd3d225c53bf1` y cerrar el dictamen con el SHA exacto y sus jobs. [Diff integral](https://github.com/jdlc86/CartaViva/pull/100/files).
+
+| Bloque de revisión | Evidencia y criterio |
+| --- | --- |
+| S63 · SQL, CV005 y retiro de S46 | Comparar los 118 blobs y el árbol genesis. Verificar que se retiran solo las entradas plan-only y que observación, procedencia, permisos, locks, ledgers y conciliación permanecen. Revisar la batería PG17 NOSUPERUSER y los bloqueos ante divergencia. |
+| S64/S65 · receptor, instalación y aislamiento | Revisar guía única, preparación SSH, restricción de claves y host, protección de mounts/ACL, exclusión y transporte directo de V2. Reusar el GO S64 y los cortes de lectura autorizados en su alcance. El laboratorio SSH/Docker/nft verifica preservación del centinela. La reserva de asignaciones inactivas y la aplicación efectiva de egress siguen pendientes. |
+| S66 · Web Push y PWA | Verificar service worker y cliente, recuperación tras fallos transitorios, actualización desde una notificación antigua, invalidación y alcance por rol. Cotejar el recorrido PG17/Fastify/Chromium, el perfil restringido del gateway y la matriz funcional. |
+| S66 §18 · continuidad | Comprobar rechazo de SHA, digest, vínculo, sujeto, TLS y recibo divergentes o ausentes. Confirmar rechazo de replay e intentos inciertos. La batería PG17 recorre los recibos históricos, provisión y ROOT, y el laboratorio V2 usa una instalación y un destino con el mismo SHA. Verificar las guardas y la custodia antes de aprobar el vínculo de producción. |
+
+**Estado material.** Main permanece en `ac45fef46e076d8627e73407425fd3d225c53bf1`. Dictamen de integración pendiente de revisión independiente y decisión propietaria. Primer despliegue **NO-GO**. Pendientes reserva activa/inactiva, inicio de sesión para la consulta R6 y respuesta del proveedor, aprobación del vínculo material y del SHA, CI y artefactos de main, provisión, instalación y permisos específicos. La aceptación alojada y del propietario sigue **NOT RUN**.
+
+### Estado anterior de Web Push
+
 Se conserva el SHA operativo `ac45fef46e076d8627e73407425fd3d225c53bf1`. El candidato S66 está en el mismo Draft #100 y añade una corrección de reconciliación en Gestión. Se mantienen el intervalo server de 30 s, `TTL=0`, `Topic`, urgencia alta, el cifrado y la agenda PostgreSQL. `TTL=0` evita que se retenga un aviso para un dispositivo desconectado. Un POST ya en vuelo puede completar y una notificación ya entregada puede quedar visible. `Topic` reemplaza mensajes pendientes del mismo tema. [Encargo S66](../assignments/CODEX_S66_INTEGRAL_RELEASE_PUSH_CLOSURE_2026-12-02.md) · [RFC 8030 §§5.2 y 5.4](https://www.rfc-editor.org/rfc/rfc8030.html)
 
 ### Corrección y cobertura S66

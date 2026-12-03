@@ -309,6 +309,22 @@ function reviewedTransactions(root,{manifest=buildMigrationManifest(root),readSq
 export function verifyH1DeltaSqlFiles(root){
  reviewedTransactions(root);
 }
+export function buildH1ContinuityCatalogGuard(root){
+ const {genesisRows}=reviewedTransactions(root);
+ return `DO $s66_lock$ BEGIN
+ IF NOT pg_catalog.pg_try_advisory_xact_lock(513046,1)
+  THEN RAISE EXCEPTION 'sabora_h1_continuity_concurrent'; END IF;
+END; $s66_lock$;
+`+guard(genesisRows)+checkPrefix(H1_DELTA_ENTRIES.length)+catalogBoundary(H1_DELTA_ENTRIES.length)+`
+DO $s66_catalog$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid='${table}'::regclass
+   AND pg_catalog.pg_get_userbyid(relowner)=session_user)
+ OR (SELECT count(*)=89 AND bool_and(c.relrowsecurity AND c.relforcerowsecurity)
+     FROM pg_catalog.pg_class c WHERE c.relnamespace='sabora'::regnamespace AND c.relkind='r') IS DISTINCT FROM TRUE
+ THEN RAISE EXCEPTION 'sabora_h1_continuity_catalog'; END IF;
+END; $s66_catalog$;
+`;
+}
 export function planH1Delta(root,sha){
  if(!/^[a-f0-9]{40}$/.test(sha??'')||
   runReviewedGit(root,['rev-parse','HEAD']).toString('utf8').trim()!==sha||

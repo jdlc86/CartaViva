@@ -2,7 +2,7 @@ import {join} from 'node:path';
 import {readdirSync,lstatSync} from 'node:fs';
 import {durableExclusive,exactKeys,protectedBytes,releaseStop as stop,sha256} from './sabora-release-protected-store.mjs';
 import {SABORA_RELEASE_SCOPE,stableStringify} from '../ci/sabora-release-governor.mjs';
-import {verifyH1DeltaResult} from './sabora-release-sql-delta.mjs';
+import {readH1ReleaseContinuity,verifyH1DeltaResult,verifyH1ReleaseContinuity} from './sabora-release-sql-delta.mjs';
 
 export const GENESIS_PROJECT_ID='byhvmumqivmunkmomhup';
 const RESULT_FIELDS=['schema','repository','projectId','sourceSha','database','postgresMajor',
@@ -70,7 +70,8 @@ export function createV2GenesisGate({config,receipt,ledger,paths}){
  const marker=join(paths.state,'genesis-exception-consumed.json');
  const identity=stableStringify({schema:'sabora-genesis-exception-use/v1',releaseSha:receipt.releaseSha,
   authorizationId:receipt.authorizationId,sqlResultSha256:config.sqlGenesisSha256,
-  ...(config.sqlDelta?{sqlDeltaResultSha256:config.sqlDelta.resultSha256}:{})});
+  ...(config.sqlDelta?{sqlDeltaResultSha256:config.sqlDelta.resultSha256}:{}),
+  ...(config.h1Continuity?{h1ContinuitySha256:config.h1Continuity.sha256}:{})});
  let claimed=false;
  const verify=()=>{
   if(claimed){
@@ -94,12 +95,26 @@ export function createV2GenesisGate({config,receipt,ledger,paths}){
   catch(error){if(error.code==='ENOENT')stop('v2_sql_result_missing');throw error;}
   const proof=verifyGenesisSqlResult(bytes,{releaseSha:receipt.releaseSha,expected:config.expected,
    resultSha256:config.sqlGenesisSha256,binding});
+  const continuitySha256=config.h1Continuity?.sha256;
+  let continuity;
+  if(continuitySha256!==undefined){
+   if(!config.sqlDelta||!binding)stop('h1_continuity_installation');
+   let continuityBytes;
+   try{continuityBytes=protectedBytes(join(paths.evidence,'h1-release-continuity-'+receipt.releaseSha+'.json'),{privateFile:true});}
+   catch(error){if(error.code==='ENOENT')stop('h1_continuity_missing');throw error;}
+   continuity=readH1ReleaseContinuity(continuityBytes,continuitySha256,receipt.releaseSha);
+   if(continuity.provisionBindingSha256!==config.h1Continuity.provisionBindingSha256)
+    stop('h1_continuity_provision_binding');
+   verifyH1ReleaseContinuity(continuity,{expected:config.expected,genesis:proof,deltaResultSha256:config.sqlDelta.resultSha256});
+  }
   if(config.sqlDelta===undefined)return proof;
+  const deltaSourceSha=continuity?.sourceSha??receipt.releaseSha;
   let delta;
-  try{delta=protectedBytes(join(paths.evidence,'sql-h1-delta-'+receipt.releaseSha+'.json'),{privateFile:true});}
+  try{delta=protectedBytes(join(paths.evidence,'sql-h1-delta-'+deltaSourceSha+'.json'),{privateFile:true});}
   catch(error){if(error.code==='ENOENT')stop('v2_h1_delta_result_missing');throw error;}
-  return Object.freeze({...proof,delta:verifyH1DeltaResult(delta,{sha:receipt.releaseSha,
-   expected:config.expected,genesis:proof,binding:config.sqlDelta})});
+  return Object.freeze({...proof,delta:verifyH1DeltaResult(delta,{sha:deltaSourceSha,
+   expected:config.expected,genesis:proof,binding:config.sqlDelta}),
+   ...(continuity?{continuitySha256,deltaSourceSha,rootSubjectSha256:continuity.rootSubjectSha256}:{})});
  };
  return {verify,claim(){
   const proof=verify();

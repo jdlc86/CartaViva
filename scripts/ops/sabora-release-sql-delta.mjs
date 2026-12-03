@@ -48,6 +48,43 @@ export function assertH1DeltaSelection(manifest,binding){
  if(!firstTestH1Features.every(key=>manifest?.features?.[key]===true)||
   ![undefined,false].includes(manifest.features.staffRevocation))stop('v2_h1_runtime_profile_incomplete');
 }
+
+export const H1_RELEASE_CONTINUITY_SCOPE='sabora-first-test-h1-root-controller-v2';
+const continuityHashes=['provisionBindingSha256','rootSubjectSha256','databaseIdentitySha256',
+ 'databaseTlsIdentitySha256','initialCatalogSha256','genesisManifestSha256','genesisLedgerSha256',
+ 'genesisResultSha256','deltaManifestSha256','deltaLedgerSha256','deltaResultSha256'];
+
+// Select the original receipt only from a separately approved document. Keep
+// receipt verification strict for the SHA at which the SQL actually ran.
+export function readH1ReleaseContinuity(bytes,approvedDigest,targetSha){
+ if(!hash(approvedDigest)||!Buffer.isBuffer(bytes)||sha256(bytes)!==approvedDigest)
+  stop('h1_continuity_digest');
+ let value;
+ try{value=JSON.parse(bytes.toString('utf8'));}catch{stop('h1_continuity_invalid');}
+ if(!exactKeys(value,['schema','scope','repository','projectId','sourceSha','targetSha','genesisSourceSha',
+  ...continuityHashes])||value.schema!=='sabora-h1-release-continuity/v1'||
+  value.scope!==H1_RELEASE_CONTINUITY_SCOPE||value.repository!==SABORA_RELEASE_SCOPE.repository||
+  value.projectId!=='byhvmumqivmunkmomhup'||!releaseSha(targetSha)||value.targetSha!==targetSha||
+  !releaseSha(value.sourceSha)||value.sourceSha===targetSha||!releaseSha(value.genesisSourceSha)||
+  !continuityHashes.every(field=>hash(value[field])))stop('h1_continuity_scope');
+ return Object.freeze(value);
+}
+
+export function verifyH1ReleaseContinuity(continuity,{expected,genesis,deltaResultSha256}){
+ if(continuity.databaseIdentitySha256!==expected.databaseIdentitySha256||
+  continuity.databaseTlsIdentitySha256!==expected.databaseTlsIdentitySha256||
+  continuity.initialCatalogSha256!==genesis.catalogSha256||continuity.genesisSourceSha!==genesis.sqlSourceSha||
+  continuity.genesisManifestSha256!==genesis.migrationTreeSha256||
+  continuity.genesisLedgerSha256!==genesis.appliedLedgerSha256||
+  continuity.genesisResultSha256!==genesis.sqlResultSha256||
+  continuity.deltaManifestSha256!==H1_DELTA_MANIFEST_SHA256||continuity.deltaLedgerSha256!==H1_DELTA_LEDGER_SHA256||
+  continuity.deltaResultSha256!==deltaResultSha256)stop('h1_continuity_evidence');
+}
+
+export function assertH1ContinuitySubject(subject,expectedDigest){
+ if(typeof subject!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(subject)||
+   sha256(subject)!==expectedDigest)stop('h1_continuity_subject');
+}
 // Root-owned evidence, from the already authorized DBA channel. Like the
 // genesis verifier, this does not claim a direct connection to the database.
 export function verifyH1DeltaResult(bytes,{sha,expected,genesis,binding,now=Date.now()}){
