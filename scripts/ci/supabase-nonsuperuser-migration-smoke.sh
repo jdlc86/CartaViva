@@ -716,7 +716,7 @@ if(process.platform!=='win32'){
   assert.throws(()=>readH1ReleaseEvidence(output,fixtureSha,approvals),{code:'ENOENT'});
   writePrivateReceipt(join(output,'sql-h1-delta-'+fixtureSha+'.json'),deltaBytes);
   assert.equal(verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureSha,approvals),context).releaseSha,fixtureSha);
-  assert.throws(()=>readH1ReleaseEvidence(output,fixtureDestinationSha,approvals),/ENOENT/);
+  assert.throws(()=>readH1ReleaseEvidence(output,fixtureDestinationSha,approvals),/previous_attempt/);
   const continuity=fixtureH1Continuity({...context,sourceSha:fixtureSha,targetSha:fixtureDestinationSha,
    provisionBindingSha256:evidence.approvedDigest,rootSubjectId:prepared.subjectId,deltaBytes});
   const continuityPath=join(output,'h1-release-continuity-'+fixtureDestinationSha+'.json');
