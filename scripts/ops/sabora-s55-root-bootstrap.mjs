@@ -67,10 +67,11 @@ export function createInitialRootGrant(subjectId){
  return {grantId:randomUUID(),subjectId:uuid(subjectId),authorizationCode,verifier:sha256(authorizationCode)};
 }
 
-export function buildInitialRootGrantSql({grantId,subjectId,verifier}={}){
+export function buildInitialRootGrantSql({grantId,subjectId,verifier}={},{continuityGuard=''}={}){
  uuid(grantId);uuid(subjectId);
  if(!/^[a-f0-9]{64}$/.test(verifier??''))stop();
  return `BEGIN;
+${continuityGuard}
 DO $issue$
 DECLARE v_now timestamptz; previous record;
 BEGIN

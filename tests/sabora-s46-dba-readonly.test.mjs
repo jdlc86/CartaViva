@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,existsSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolve,join} from 'node:path';
-import {validateTransport,checkSnapshot,assertRunner,assertCustodian,DIRECT_HOST} from '../scripts/ci/sabora-s46-dba-readonly.mjs';
+import {validateTransport,checkSnapshot,assertCustodian,DIRECT_HOST} from '../scripts/ci/sabora-s46-dba-readonly.mjs';
 const repo=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const id='1234567890123456789';
@@ -47,37 +48,34 @@ test('approved direct Supabase project only, no pooler, no missing CA/password/c
    {expectedSystemIdSha256:'0'.repeat(64)}]){
   assert.throws(()=>validateTransport({...options,...patch}),/sabora_s46_stop:/);}
 });
-test('workflow and SQL cannot silently become migrator or weaker TLS flow',()=>{
- const workflow=readFileSync(join(repo,'.github/workflows/sabora-s46-dba-readonly.yml'),'utf8');
- const script=readFileSync(join(repo,'scripts/ci/sabora-s46-dba-readonly.mjs'),'utf8');
+test('retired plan has one CI replacement and SQL observation stays private and read-only',()=>{
+ assert.equal(existsSync(join(repo,'.github/workflows/sabora-s46-dba-readonly.yml')),false);
+ const ci=readFileSync(join(repo,'.github/workflows/supabase-nonsuperuser-compatibility.yml'),'utf8');
+ const release=readFileSync(join(repo,'.github/workflows/sabora-governed-deploy.yml'),'utf8');
+ const scriptPath=join(repo,'scripts/ci/sabora-s46-dba-readonly.mjs');
+ const script=readFileSync(scriptPath,'utf8');
  const sql=readFileSync(join(repo,'scripts/ci/sabora-s46-dba-readonly.sql'),'utf8');
- assert.match(workflow,/workflow_dispatch:/);assert.doesNotMatch(workflow,/issues:|\bpush:|\bpull_request:|workflow_run:/);
- assert.doesNotMatch(workflow,/environment: sabora-dba-readonly|secrets\.|SABORA_S46_DB_PASSWORD|observe:/);
- assert.match(workflow,/github\.actor == github\.repository_owner/);
- assert.match(workflow,/sabora-release-governor\.mjs check-ci plan "\$GITHUB_SHA"/);
- assert.doesNotMatch(workflow,/windows-offline-signer/);
- assert.match(workflow,/sabora-s46-dba-readonly\.mjs plan/);
- assert.match(workflow,/test "\$SABORA_S46_RELEASE_SHA" = "\$GITHUB_SHA"/);
- assert.doesNotMatch(workflow,/requested='\$\{\{ inputs\.release_sha \}\}'/);
+ assert.match(ci,/sabora-s55-h1-delta\.mjs plan "\$GITHUB_SHA"/);
+ assert.doesNotMatch(ci,/secrets\.|SABORA_S46_DB_PASSWORD/);
+ assert.match(release,/sabora-release-governor\.mjs check-ci/);
+ const removed=spawnSync(process.execPath,[scriptPath,'plan'],{encoding:'utf8',env:{PATH:process.env.PATH??''}});
+ assert.equal(removed.status,1);
+ assert.match(removed.stderr,/sabora_s46_stop:invalid_operation/);
+ const ciObserve=spawnSync(process.execPath,[scriptPath,'observe'],{encoding:'utf8',env:{
+  GITHUB_ACTIONS:'true',PATH:process.env.PATH??'',
+  SABORA_S46_OPERATOR_APPROVAL:'explicit-one-time-readonly'
+ }});
+ assert.equal(ciObserve.status,1);
+ assert.match(ciObserve.stderr,/sabora_s46_stop:authorized_custodian_required/);
  assert.match(script,/PGSSLMODE:'verify-full'/);
  assert.match(script,/PGOPTIONS:'-c default_transaction_read_only=on/);
  assert.match(script,/PGSSLROOTCERT:ca/);assert.match(script,/Object\.hasOwn\(env,'GITHUB_ACTIONS'\)/);
  assert.match(script,/--porcelain','--untracked-files=all/);
  assert.match(script,/expectedSystemIdSha256/);
- assert.doesNotMatch(workflow,/SABORA_RELEASE_AGENT_READY|sabora-governed-deploy|SABORA_SSH_KEY_B64/);
  assert.match(sql,/BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;/);
  assert.match(sql,/ROLLBACK;/);
  assert.doesNotMatch(sql.split('\n').filter(line=>!line.trimStart().startsWith('--')).join('\n'),/\b(?:UPDATE|INSERT|DELETE|CREATE|ALTER|DROP|TRUNCATE|COPY|GRANT|REVOKE|CALL|DO)\b/i);
 });
-test('workflow cannot run for foreign repo/branch, changed current SHA or without exact runner',()=>{
- const sha='a'.repeat(40),args={githubActions:'true',repository:'jdlc86/CartaViva',ref:'refs/heads/main',sha,
- expectedSha:sha,runnerTemp:'/tmp/sabora-ci'};
- assert.equal(assertRunner(args),sha);
- for(const patch of [{repository:'jdlc86/GestionIntegral_Rutaa'},{ref:'refs/heads/dev'},
-  {expectedSha:'b'.repeat(40)},{runnerTemp:''},{githubActions:'false'}]){
-  assert.throws(()=>assertRunner({...args,...patch}),/sabora_s46_stop:/);}
-});
-
 test('custodian execution forbidden in Actions and requires private off-repo directory',()=>{
  const root=repo;
  assert.throws(()=>assertCustodian({env:{GITHUB_ACTIONS:'true',SABORA_S46_OPERATOR_APPROVAL:'explicit-one-time-readonly',SABORA_S46_OUTPUT_DIR:'/tmp'},root}),/sabora_s46_stop:/);

@@ -55,11 +55,6 @@ export function checkSnapshot(s,{expectedSystemIdSha256,expectedDatabase='postgr
   checks:['sabora-schemas-absent','sabora-roles-and-memberships-absent',
    'sabora-prefixed-objects-absent','sabora-ledger-absent','pgcrypto-in-extensions','tls-verify-full']};
 }
-export function assertRunner({githubActions,repository,ref,sha,expectedSha,runnerTemp}){
- if(githubActions!=='true'||repository!==REPO||ref!=='refs/heads/main'||!sha40(sha)||sha!==expectedSha||
-  !runnerTemp||!runnerTemp.startsWith('/'))stop('wrong_ci_context');
- return sha;
-}
 export function manifestReceipt(root,sha,migrations=buildMigrationManifest(root)){
  if(!sha40(sha))stop('wrong_sha');
  if(migrations.length<1)stop('empty_migration_tree');
@@ -138,18 +133,12 @@ export function assertSaboraExecutor({env,root}){
  assertEphemeralPassword(env.SABORA_S46_DB_PASSWORD_FILE);
 }
 function main(){
- const mode=process.argv[2];if(!['plan','observe'].includes(mode)||process.argv.length!==3)stop('invalid_operation');
+ if(process.argv.length!==3||process.argv[2]!=='observe')stop('invalid_operation');
  const env=process.env;
  const root=resolve(fileURLToPath(new URL('../..',import.meta.url)));
- let sha;
- if(mode==='plan'){
-  sha=assertRunner({githubActions:env.GITHUB_ACTIONS,repository:env.GITHUB_REPOSITORY,
-   ref:env.GITHUB_REF,sha:env.GITHUB_SHA,expectedSha:env.SABORA_S46_RELEASE_SHA,runnerTemp:env.RUNNER_TEMP});
- }else{
-  assertSaboraExecutor({env,root});
-  sha=env.SABORA_S46_RELEASE_SHA;
-  if(!sha40(sha))stop('wrong_sha');
- }
+ assertSaboraExecutor({env,root});
+ const sha=env.SABORA_S46_RELEASE_SHA;
+ if(!sha40(sha))stop('wrong_sha');
  const head=runReviewedGit(root,['rev-parse','HEAD']).toString('utf8').trim();
  const mainHead=runReviewedGit(root,['rev-parse','origin/main']).toString('utf8').trim();
  if(head!==sha||mainHead!==sha)stop('sha_not_exact_main');
@@ -157,9 +146,6 @@ function main(){
  const dirty=runReviewedGit(root,['--no-optional-locks','status','--porcelain','--untracked-files=all']).toString('utf8').trim();
  if(dirty)stop('dirty_checkout');
  const manifest=manifestReceipt(root,sha);
- if(mode==='plan'){
-  process.stdout.write('sabora_s46_plan_only:'+JSON.stringify(manifest)+'\n');return;
- }
  const password=loadPrivateFile(env.SABORA_S46_DB_PASSWORD_FILE,{secret:true,consume:true}).replace(/\r?\n$/,'');
  const caPem=loadPrivateFile(env.SABORA_S46_DB_CA_FILE,{secret:false});
  const t=validateTransport({host:env.SABORA_S46_DB_HOST,user:env.SABORA_S46_DB_USER,

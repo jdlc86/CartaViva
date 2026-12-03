@@ -184,35 +184,7 @@ export function renderH1RuntimeProvisionStdin({before,bindings,after}){
 \set SHOW_CONTEXT never`,before,...calls,after].join('\n');
 }
 
-// Exact stage credentials in memory only. Static SQL and private Bind values
-// are separate. All 9 LOGINs and 6 HMAC rows commit together.
-export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now()){
- if(inventory?.project!=='sabora'||inventory.genesisFictitiousOnly!==true||!validSlots(inventory.slots,fullPaths)||
-  !newSlots.every(s=>{const x=inventory.slots.find(r=>r.slot===s.slot);return x.login===s.login&&x.role===s.role&&x.passwordRef===s.passwordRef;})||
-  typeof inventory.validUntil!=='string'||!Number.isFinite(Date.parse(inventory.validUntil))||
-  new Date(Date.parse(inventory.validUntil)).toISOString()!==inventory.validUntil||Date.parse(inventory.validUntil)<=now)fail();
- const signers=selectSigners(inventory);
- const refs=h1SqlSecretRefs(inventory);
- const manifest=buildMigrationManifest(fileURLToPath(new URL('../..',import.meta.url)));
- if(manifest.length!==103||sha256(stableStringify(manifest))!=='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528')fail();
- const genesisRows=manifest.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
- if(new Set(refs).size!==refs.length||!exact(secrets,refs)||refs.some(r=>!keyMaterial(secrets[r]))||
-  new Set(Object.values(secrets)).size!==refs.length)fail();
- const owners=[...new Set(H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(r=>r[1])))];
- const create=newSlots.map(s=>'CREATE ROLE '+s.login+' LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;').join('\n');
- const passwords=newSlots.map(s=>({sql:'CALL pg_temp.sabora_h1_set_password('+sqlText(s.login)+', $1::text)',
-  value:createH1ScramVerifier(secrets[s.passwordRef])}));
- const grants=H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(([signature])=>'GRANT EXECUTE ON FUNCTION '+signature+' TO '+s.login+';')).join('\n');
- const keys=signers.map(([name,s])=>{
-  const bytes=Buffer.from(secrets[s.secretRef],name==='directory'?'utf8':'base64url');
-  const expiry=sqlText(inventory.validUntil)+'::timestamptz';
-  const purpose={recoveryWorker:"'mail_worker'",recoveryControl:"'control'"}[name]??'NULL';
-  const bind={sql:'CALL pg_temp.sabora_h1_store_signer('+[sqlText(s.keyId),'$1::text',expiry,purpose].join(',')+')',
-   value:bytes.toString('hex')};
-  bytes.fill(0);
-  return bind;
- });
- const checks=H1_RUNTIME_ROLES.map(s=>`DO $s55_role$ BEGIN
+export const H1_RUNTIME_CATALOG_SQL=H1_RUNTIME_ROLES.map(s=>`DO $s55_role$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname='${s.login}'
   AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
   AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members membership
@@ -240,6 +212,35 @@ export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now()){
      AND NOT has_function_privilege(r.oid,p.oid,'EXECUTE WITH GRANT OPTION'))`).join('\n  ')})
  THEN RAISE EXCEPTION 'sabora_h1_runtime_role_rejected'; END IF;
 END; $s55_role$;`).join('\n');
+
+// Exact stage credentials in memory only. Static SQL and private Bind values
+// are separate. All 9 LOGINs and 6 HMAC rows commit together.
+export function buildH1RuntimeProvisionPlan(inventory,secrets,now=Date.now(),{continuityGuard=''}={}){
+ if(inventory?.project!=='sabora'||inventory.genesisFictitiousOnly!==true||!validSlots(inventory.slots,fullPaths)||
+  !newSlots.every(s=>{const x=inventory.slots.find(r=>r.slot===s.slot);return x.login===s.login&&x.role===s.role&&x.passwordRef===s.passwordRef;})||
+  typeof inventory.validUntil!=='string'||!Number.isFinite(Date.parse(inventory.validUntil))||
+  new Date(Date.parse(inventory.validUntil)).toISOString()!==inventory.validUntil||Date.parse(inventory.validUntil)<=now)fail();
+ const signers=selectSigners(inventory);
+ const refs=h1SqlSecretRefs(inventory);
+ const manifest=buildMigrationManifest(fileURLToPath(new URL('../..',import.meta.url)));
+ if(manifest.length!==103||sha256(stableStringify(manifest))!=='341d7b12a15bcf369f9f36353f11b27d64a58d4cfce2ccf5204969c84f6d3528')fail();
+ const genesisRows=manifest.map(({version,name,sha256})=>({version,name,sha256,application_count:1}));
+ if(new Set(refs).size!==refs.length||!exact(secrets,refs)||refs.some(r=>!keyMaterial(secrets[r]))||
+  new Set(Object.values(secrets)).size!==refs.length)fail();
+ const owners=[...new Set(H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(r=>r[1])))];
+ const create=newSlots.map(s=>'CREATE ROLE '+s.login+' LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;').join('\n');
+ const passwords=newSlots.map(s=>({sql:'CALL pg_temp.sabora_h1_set_password('+sqlText(s.login)+', $1::text)',
+  value:createH1ScramVerifier(secrets[s.passwordRef])}));
+ const grants=H1_RUNTIME_ROLES.flatMap(s=>s.routines.map(([signature])=>'GRANT EXECUTE ON FUNCTION '+signature+' TO '+s.login+';')).join('\n');
+ const keys=signers.map(([name,s])=>{
+  const bytes=Buffer.from(secrets[s.secretRef],name==='directory'?'utf8':'base64url');
+  const expiry=sqlText(inventory.validUntil)+'::timestamptz';
+  const purpose={recoveryWorker:"'mail_worker'",recoveryControl:"'control'"}[name]??'NULL';
+  const bind={sql:'CALL pg_temp.sabora_h1_store_signer('+[sqlText(s.keyId),'$1::text',expiry,purpose].join(',')+')',
+   value:bytes.toString('hex')};
+  bytes.fill(0);
+  return bind;
+ });
  const before=`BEGIN;
 DO $s55_provision$ BEGIN
  IF NOT pg_catalog.pg_try_advisory_xact_lock(513046,1)
@@ -256,6 +257,7 @@ DO $s55_provision$ BEGIN
  THEN RAISE EXCEPTION 'sabora_h1_runtime_provision_preflight'; END IF;
 END; $s55_provision$;
 ${logGuard}
+${continuityGuard}
 ${create}
 GRANT USAGE ON SCHEMA sabora TO ${newSlots.map(s=>s.login).join(',')};
 ${owners.map(o=>'GRANT '+o+' TO CURRENT_USER WITH SET TRUE, INHERIT TRUE;').join('\n')}
@@ -265,7 +267,7 @@ ${temporaryWriters}
 `;
  const after=`DROP PROCEDURE pg_temp.sabora_h1_set_password(name,text);
 DROP PROCEDURE pg_temp.sabora_h1_store_signer(text,text,timestamptz,text);
-${checks}
+${H1_RUNTIME_CATALOG_SQL}
 COMMIT;
 SELECT 'sabora_h1_runtime_provision_verified';
 `;

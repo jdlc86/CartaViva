@@ -20,7 +20,7 @@ docker run -d --name "$container" --network none \
   --label io.sabora.ci.pg17-migration=disposable \
   -e POSTGRES_PASSWORD=sabora_ci_disposable_only \
   -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17-alpine \
-  -c shared_preload_libraries=pg_stat_statements >/dev/null
+  -c shared_preload_libraries=pg_stat_statements -c logging_collector=on >/dev/null
 [[ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$container")" == none ]] || {
   echo 'sabora_nonsuperuser_network_isolation_failed' >&2; exit 1;
 }
@@ -605,10 +605,12 @@ import {H1_RUNTIME_ROLES,prepareH1RuntimeMaterial,h1SqlSecretRefs,buildH1Runtime
 import {executeH1ProvisionOnce,readH1PrivateStage,writeH1PrivateStage,readH1ReleaseEvidence,verifyH1ReleaseEvidence,verifyH1ProvisionResult}
  from './scripts/ops/sabora-s55-h1-runtime-private.mjs';
 import {createInitialRootGrant,buildInitialRootGrantSql,readInitialRootGrantResult} from './scripts/ops/sabora-s55-root-bootstrap.mjs';
-import {H1_EVIDENCE_SOURCE_SHA} from './scripts/ops/sabora-s55-h1-cv005-admission.mjs';
+import {buildH1ContinuityCatalogGuard} from './scripts/ops/sabora-s55-h1-delta.mjs';
+import {H1_EVIDENCE_SOURCE_SHA,readH1Cv005Admission} from './scripts/ops/sabora-s55-h1-cv005-admission.mjs';
 import {sha256} from './scripts/ops/sabora-release-protected-store.mjs';
 import {PROJECT_ID,writePrivateReceipt} from './scripts/ci/sabora-s46-dba-readonly.mjs';
-import {fixtureBaseInventory,fixtureTransition,fixtureSha} from './scripts/ci/sabora-s55-h1-r8-fixture.mjs';
+import {fixtureBaseInventory,fixtureCv005Files,fixtureTransition,fixtureH1Continuity,fixtureSha,fixtureDestinationSha}
+ from './scripts/ci/sabora-s55-h1-r8-fixture.mjs';
 const {SABORA_CI_H1_CONTAINER:c,SABORA_CI_H1_DB:d,SABORA_CI_H1_DBA:dba}=process.env;
 const base={...fixtureBaseInventory,validUntil:new Date(Date.now()+3600000).toISOString()};
 const material=prepareH1RuntimeMaterial(base,{
@@ -622,39 +624,47 @@ assert.equal(inventory.slots.length,32);
 assert.deepEqual(inventory.slots.slice(0,23),base.slots);
 assert.equal(Object.keys(material.secrets).length,27);
 const secrets=Object.fromEntries(h1SqlSecretRefs(inventory).map(ref=>[ref,material.secrets[ref]]));
-const run=(role,input)=>spawnSync('docker',['exec','-i',c,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',role,'-d',d,'--file=-'],
+const run=(role,input,database=d)=>spawnSync('docker',['exec','-i',c,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',role,'-d',database,'--file=-'],
  {input,encoding:'utf8',stdio:['pipe','pipe','pipe'],maxBuffer:24*1024*1024});
-const sql=(role,input)=>{
- const result=run(role,input);
+const sql=(role,input,database=d)=>{
+ const result=run(role,input,database);
  if(result.status!==0)throw Error('fixture_sql_failed');
  return result.stdout.trim();
 };
 const plan=buildH1RuntimeProvisionPlan(inventory,secrets);
 assert.equal(plan.bindings.length,15);
 assert.equal(new Set(plan.bindings.slice(0,9).map(x=>x.value.split('$')[1])).size,9,'SCRAM salts must differ');
-const verifierKeys=plan.bindings.slice(0,9).flatMap(x=>x.value.split('$')[2].split(':'));
-const canaries=[...Object.values(secrets),...plan.bindings.map(x=>x.value),...verifierKeys];
-const verifyNoValue=output=>assert.ok(canaries.every(secret=>!output.includes(secret)),'sensitive material reached telemetry');
+const canaries=new Set(Object.values(secrets));
+const rememberBindings=({bindings})=>{
+ for(const {value} of bindings)canaries.add(value);
+ for(const {value} of bindings.slice(0,9)){
+  for(const component of value.split('$')[2].split(':'))canaries.add(component);
+ }
+};
+rememberBindings(plan);
+const verifyNoValue=(output,sink='client or statistics')=>{
+ for(const secret of canaries)assert.ok(!output.includes(secret),'sensitive material reached '+sink);
+};
 verifyNoValue([plan.before,plan.after,...plan.bindings.map(x=>x.sql)].join('\n'));
 const input=renderH1RuntimeProvisionStdin(plan);
 assert.equal(input.split('\n').filter(line=>line.startsWith('\\bind ')).length,15);
 assert.ok(Object.values(secrets).every(secret=>!input.includes(secret)));
 
-const ledger=()=>sql(dba,`SELECT
+const ledger=(database=d)=>sql(dba,`SELECT
  (SELECT pg_catalog.md5(jsonb_agg(to_jsonb(x) ORDER BY version)::text) FROM sabora_migration_meta.applied_migrations x) ||
- (SELECT pg_catalog.md5(jsonb_agg(to_jsonb(x) ORDER BY ordinal)::text) FROM sabora_migration_meta.applied_h1_delta x)`);
+ (SELECT pg_catalog.md5(jsonb_agg(to_jsonb(x) ORDER BY ordinal)::text) FROM sabora_migration_meta.applied_h1_delta x)`,database);
 const initialLedger=ledger();
 const loginNames=H1_RUNTIME_ROLES.map(s=>"'"+s.login+"'").join(',');
-const vacant=()=>assert.equal(sql(dba,`SELECT
+const vacant=(database=d)=>assert.equal(sql(dba,`SELECT
   (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN (${loginNames}))=0
   AND (SELECT count(*) FROM sabora.staff_lifecycle_signing_keys WHERE key_id LIKE 'h1_%')=0
-  AND (SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'h1_%')=0`),'t');
-const reject=(result,marker)=>{
+  AND (SELECT count(*) FROM sabora.root_recovery_keys_candidate WHERE key_id LIKE 'h1_%')=0`,database),'t');
+const reject=(result,marker,database=d)=>{
  assert.notEqual(result.status,0);
  verifyNoValue(result.stdout+result.stderr);
  assert.ok(result.stderr.includes(marker),'expected controlled server failure');
- vacant();
- assert.equal(ledger(),initialLedger);
+ vacant(database);
+ assert.equal(ledger(database),initialLedger);
 };
 // Default role settings are unsafe. Verify the guard before synthetic Bind
 // values are sent, then configure the supported profile on this fixture only.
@@ -683,6 +693,100 @@ END; $fail$;
 CREATE TRIGGER sabora_ci_fail_hmac BEFORE INSERT ON sabora.root_recovery_keys_candidate
  FOR EACH ROW EXECUTE FUNCTION sabora.sabora_ci_fail_hmac();\n`};
 reject(run(dba,renderH1RuntimeProvisionStdin(brokenSigner)),'sabora_h1_signer_write_failed');
+
+// Read the raw files, including quoted DETAIL, CONTEXT and query fields.
+// Neither the log collector's contents nor captured client streams reach CI.
+const logFiles=extension=>{
+ const capture=spawnSync('docker',['exec',c,'sh','-c',
+  'find "$PGDATA/log" -type f -name "$1" -exec cat {} +','r6-fixture','*.'+extension],
+ {encoding:'utf8',maxBuffer:24*1024*1024});
+ assert.equal(capture.status,0,'fixture log collection failed');
+ return capture.stdout;
+};
+async function checkR6CsvProfile(){
+ const database='sabora_ci_r6_logging';
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const setDestination=async destination=>{
+  sql('postgres',`ALTER SYSTEM SET log_destination='${destination}';`);
+  assert.equal(sql('postgres','SELECT pg_catalog.pg_reload_conf();'),'t');
+  for(let attempt=0;attempt<30;attempt++){
+   if(sql(dba,'SHOW log_destination',database)===destination)return;
+   await wait(100);
+  }
+  assert.fail('fixture collector did not change destination');
+ };
+ // Clone only the synthetic schema/data; role writes in the CSV probe roll back.
+ sql('postgres',`CREATE DATABASE ${database} OWNER ${dba} TEMPLATE ${d};`);
+ try{
+  sql('postgres',`ALTER ROLE ${dba} IN DATABASE ${database} SET session_preload_libraries='auto_explain';
+   ALTER ROLE ${dba} IN DATABASE ${database} SET log_error_verbosity='default';
+   ALTER ROLE ${dba} IN DATABASE ${database} SET log_parameter_max_length=-1;
+   ALTER ROLE ${dba} IN DATABASE ${database} SET auto_explain.log_min_duration='10s';`);
+  await setDestination('csvlog');
+  const profile=()=>sql(dba,`SELECT concat_ws('|',current_setting('log_destination'),
+    current_setting('log_error_verbosity'),current_setting('log_parameter_max_length'),
+    current_setting('auto_explain.log_min_duration'),current_setting('log_parameter_max_length_on_error'),
+    current_setting('log_statement'),current_setting('pg_stat_statements.track'),current_setting('logging_collector'));`,database);
+  assert.equal(profile(),'csvlog|default|-1|10s|0|all|top|on');
+  // psql stops on the logging guard before processing the synthetic Binds.
+  reject(run(dba,input,database),'sabora_h1_provision_log_policy_denied',database);
+  const observedCsv=logFiles('csv');
+  verifyNoValue(observedCsv,'observed CSV');
+  assert.ok(!/CREATE ROLE sabora_floor_push_login|sabora_h1_password_written:sabora_floor_push_login/.test(observedCsv),
+   'observed profile must stop before role writes and Bind');
+  sql('postgres',`ALTER ROLE ${dba} IN DATABASE ${database} SET log_parameter_max_length=0;
+   ALTER ROLE ${dba} IN DATABASE ${database} SET auto_explain.log_min_duration=-1;`);
+  assert.equal(profile(),'csvlog|default|0|-1|0|all|top|on');
+  const csvPlan=source=>{
+   const before=source.before
+    .replace("current_setting('log_destination') <> 'stderr'","current_setting('log_destination') <> 'csvlog'")
+    .replace("current_setting('log_error_verbosity') <> 'terse'","current_setting('log_error_verbosity') <> 'default'");
+   assert.notEqual(before,source.before);
+   return {...source,before};
+  };
+  const candidate=csvPlan(plan);
+  reject(run(dba,renderH1RuntimeProvisionStdin(csvPlan(missingRole)),database),'sabora_h1_password_write_failed',database);
+  reject(run(dba,renderH1RuntimeProvisionStdin(csvPlan(brokenSigner)),database),'sabora_h1_signer_write_failed',database);
+  const delayedSigner={...brokenSigner,before:brokenSigner.before
+   .replace("RAISE EXCEPTION 'fixture_hmac_error' USING DETAIL=pg_catalog.encode(NEW.hmac_key,'hex');",
+    "RAISE LOG 'sabora_ci_r6_timeout_probe'; PERFORM pg_catalog.pg_sleep(2); RETURN NEW;")+"\nSET LOCAL statement_timeout='500ms';"};
+  reject(run(dba,renderH1RuntimeProvisionStdin(csvPlan(delayedSigner)),database),'sabora_h1_signer_write_failed',database);
+  const {sql:call,value}=candidate.bindings[0];
+  reject(run(dba,candidate.before+'\n'+call+"\n\\bind '"+value+"' 'fixture-extra' \\g\n",database),
+   'bind message supplies 2 parameters',database);
+  // Complete the audited writes and catalog checks; discard them with rollback
+  // so this diagnostic database cannot consume the real fixture's first H1.
+  const rolledBack={...candidate,after:candidate.after.replace('COMMIT;','ROLLBACK;')};
+  const output=mkdtempSync(join(tmpdir(),'sabora-ci-r6-'));
+  try{
+   const record={releaseSha:fixtureDestinationSha,evidenceSourceSha:H1_EVIDENCE_SOURCE_SHA};
+   const stdin=renderH1RuntimeProvisionStdin(rolledBack);
+   assert.throws(()=>executeH1ProvisionOnce({output,record,stdin,execute:script=>{
+    const result=run(dba,script,database);
+    verifyNoValue(result.stdout+result.stderr);
+    assert.ok(result.status===0&&result.stdout.trim()==='sabora_h1_runtime_provision_verified',
+     'CSV fixture did not complete writes and catalog checks');
+    return {status:null,stdout:''};
+   }}),/result_unknown_reconcile_no_retry/);
+   assert.throws(()=>executeH1ProvisionOnce({output,record,stdin,execute:()=>assert.fail('automatic replay')}),/previous_attempt/);
+  }finally{rmSync(output,{recursive:true,force:true});}
+  vacant(database);
+  assert.equal(ledger(database),initialLedger);
+  verifyNoValue(sql('postgres','SELECT query FROM public.pg_stat_statements',database));
+ }finally{
+  await setDestination('stderr');
+  sql('postgres',`DROP DATABASE ${database};`);
+ }
+ const csv=logFiles('csv');
+ verifyNoValue(csv,'candidate CSV');
+ for(const marker of ['sabora_ci_r6_logging','CREATE ROLE sabora_floor_push_login','sabora_h1_password_written:sabora_floor_push_login',
+  'sabora_h1_signer_written:h1_','sabora_h1_provision_log_policy_denied','sabora_h1_password_write_failed',
+  'sabora_h1_signer_write_failed','sabora_ci_r6_timeout_probe','bind message supplies 2 parameters'])
+  assert.ok(csv.includes(marker),'CSV fixture is missing an expected audit or failure marker: '+marker);
+ assert.ok(!/,fixture_hmac_error,|,"fixture_hmac_error",/.test(csv),'nested diagnostic escaped sanitization');
+ console.log('sabora_r6_csv_default_synthetic_bind_context_audit_rollback_verified');
+}
+await checkR6CsvProfile();
 
 const execute=input=>{
  const result=run(dba,input);
@@ -713,35 +817,83 @@ if(process.platform!=='win32'){
   writePrivateReceipt(join(output,'h1-provision-binding-'+fixtureSha+'.json'),evidence.bindingBytes);
   assert.throws(()=>readH1ReleaseEvidence(output,fixtureSha,approvals),{code:'ENOENT'});
   writePrivateReceipt(join(output,'sql-h1-delta-'+fixtureSha+'.json'),deltaBytes);
-  const readTransition=()=>verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureSha,approvals),context);
+  assert.equal(verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureSha,approvals),context).releaseSha,fixtureSha);
+  assert.throws(()=>readH1ReleaseEvidence(output,fixtureDestinationSha,approvals),/previous_attempt/);
+  const continuity=fixtureH1Continuity({...context,sourceSha:fixtureSha,targetSha:fixtureDestinationSha,
+   provisionBindingSha256:evidence.approvedDigest,rootSubjectId:prepared.subjectId,deltaBytes});
+  const continuityPath=join(output,'h1-release-continuity-'+fixtureDestinationSha+'.json');
+  const continuityBytes=Buffer.from(JSON.stringify(continuity));
+  const continuation={...approvals,SABORA_S55_APPROVED_RELEASE_CONTINUITY_SHA256:sha256(continuityBytes)};
+  const readTransition=(env=continuation)=>verifyH1ReleaseEvidence(readH1ReleaseEvidence(output,fixtureDestinationSha,env),context);
+  assert.throws(()=>readTransition(),/ENOENT/);
+  writePrivateReceipt(continuityPath,continuityBytes);
+  assert.throws(()=>readTransition({...continuation,SABORA_S55_APPROVED_RELEASE_CONTINUITY_SHA256:'2'.repeat(64)}),
+   /h1_continuity_digest/);
+  assert.throws(()=>readTransition({...continuation,SABORA_S55_APPROVED_PROVISION_BINDING_SHA256:'2'.repeat(64)}),
+   /provision_binding_not_authorized/);
+  const uncertainDelta=join(output,'sql-h1-delta-unknown-'+fixtureSha+'.json');
+  writePrivateReceipt(uncertainDelta,'{}');
+  assert.throws(()=>readTransition(),/previous_attempt/);
+  rmSync(uncertainDelta);
   const transition=readTransition();
+  assert.equal(transition.deltaSourceSha,fixtureSha);
+  assert.equal(transition.releaseSha,fixtureDestinationSha);
+  const cv005=fixtureCv005Files({stageInventory:readFileSync(join(stagePath,'inventory.json'),'utf8'),
+   stageReceipt:readFileSync(join(stagePath,'stage.json'),'utf8')});
+  writePrivateReceipt(join(output,'runtime-provision-inventory.json'),cv005.inventory);
+  writePrivateReceipt(join(output,'h1-cv005-admission-'+fixtureSha+'.json'),cv005.approval);
+  const admission=readH1Cv005Admission({output,sha:transition.deltaSourceSha,...context},cv005.approvedDigest);
+  const continuityGuard=buildH1ContinuityCatalogGuard(process.cwd(),{admission});
+  const rootGuard=buildH1ContinuityCatalogGuard(process.cwd(),{admission,provisioned:true});
+  const drift=run(dba,'BEGIN; ALTER TABLE sabora.restaurant_settings NO FORCE ROW LEVEL SECURITY;\n'+continuityGuard+'ROLLBACK;');
+  assert.notEqual(drift.status,0);
+  assert.match(drift.stderr,/sabora_h1_continuity_catalog/);
+  assert.equal(ledger(),initialLedger);
+  const historical=admission.capabilities[0];
+  const missingMembership=`REVOKE ${historical.role} FROM ${historical.login} GRANTED BY CURRENT_USER;\n`;
+  const driftPlan=buildH1RuntimeProvisionPlan(inventory,secrets,undefined,{continuityGuard:missingMembership+continuityGuard});
+  rememberBindings(driftPlan);
+  reject(run(dba,renderH1RuntimeProvisionStdin(driftPlan)),'sabora_h1_delta_capability_membership_missing');
+  const continuityPlan=buildH1RuntimeProvisionPlan(inventory,secrets,undefined,{continuityGuard});
+  rememberBindings(continuityPlan);
+  const continuityInput=renderH1RuntimeProvisionStdin(continuityPlan);
   const record={...transition,startedAt:new Date().toISOString()};
   const uncertain=mkdtempSync(join(output,'lost-'));
   let actual;
-  assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record,stdin:input,execute:script=>{
+  assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record,stdin:continuityInput,execute:script=>{
    actual=execute(script); // Exactly one PG17 provision. This consumer loses the acknowledgement.
    return {status:null,stdout:''};
   }}),/result_unknown_reconcile_no_retry/);
-  const receipt=JSON.parse(readFileSync(join(uncertain,'h1-runtime-result-'+fixtureSha+'.json'),'utf8'));
+  const receipt=JSON.parse(readFileSync(join(uncertain,'h1-runtime-result-'+fixtureDestinationSha+'.json'),'utf8'));
   assert.equal(receipt.status,'unknown-stop-reconcile');
   assert.equal(receipt.addedLogins,null);
   assert.throws(()=>verifyH1ProvisionResult(receipt,transition,'b'.repeat(64),'b'.repeat(64)),/root_grant_provision_mismatch/);
   assert.throws(()=>executeH1ProvisionOnce({output:uncertain,record:{...record,releaseSha:'c'.repeat(40),
    evidenceSourceSha:record.releaseSha},stdin:input,execute:()=>assert.fail('automatic replay')}),/previous_attempt/);
   // Alternate observation of the same PostgreSQL result, with acknowledgement.
-  executeH1ProvisionOnce({output,record,stdin:input,execute:()=>actual});
-  const provisionBytes=readFileSync(join(output,'h1-runtime-result-'+fixtureSha+'.json'));
+  executeH1ProvisionOnce({output,record,stdin:continuityInput,execute:()=>actual});
+  const provisionBytes=readFileSync(join(output,'h1-runtime-result-'+fixtureDestinationSha+'.json'));
   const rootTransition=readTransition();
   verifyH1ProvisionResult(JSON.parse(provisionBytes),rootTransition,sha256(provisionBytes),sha256(provisionBytes));
+  assert.throws(()=>verifyH1ProvisionResult(JSON.parse(provisionBytes),{...rootTransition,deltaSourceSha:fixtureDestinationSha},
+   sha256(provisionBytes),sha256(provisionBytes)),/root_grant_provision_mismatch/);
   // Remove only the staff row inserted for the earlier synthetic preflight.
   sql(dba,"DELETE FROM sabora.staff_members WHERE user_id='a51a0000-0000-4000-8000-000000000001';");
   const grant=createInitialRootGrant(rootTransition.rootSubjectId);
-  assert.equal(readInitialRootGrantResult(sql(dba,buildInitialRootGrantSql(grant))).phase,'enroll');
+  const privateGrant=`GRANT SELECT ON sabora.root_bootstrap_grants TO ${historical.login};\n`;
+  const directAccess=run(dba,buildInitialRootGrantSql(grant,{continuityGuard:privateGrant+rootGuard}));
+  assert.notEqual(directAccess.status,0);
+  assert.match(directAccess.stderr,/sabora_h1_delta_private_table_boundary/);
+  assert.equal(sql(dba,'SELECT count(*) FROM sabora.root_bootstrap_grants'),'0');
+  assert.equal(sql(dba,"SELECT count(*) FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin"),'32');
+  assert.equal(readInitialRootGrantResult(sql(dba,buildInitialRootGrantSql(grant,{continuityGuard:rootGuard}))).phase,'enroll');
   assert.equal(sql(dba,"SELECT expected_user_id::text FROM sabora.root_bootstrap_grants"),rootTransition.rootSubjectId);
-  const duplicate=run(dba,buildInitialRootGrantSql(createInitialRootGrant(rootTransition.rootSubjectId)));
+  const duplicate=run(dba,buildInitialRootGrantSql(createInitialRootGrant(rootTransition.rootSubjectId),{continuityGuard:rootGuard}));
   assert.notEqual(duplicate.status,0);
   assert.match(duplicate.stderr,/root_initial_issuance_conflict/);
-  console.log('sabora_h1_r8_final_delta_historical_stage_provision_root_verified');
+  assert.deepEqual(readFileSync(join(output,'sql-h1-delta-'+fixtureSha+'.json')),deltaBytes);
+  assert.deepEqual(readFileSync(join(output,'h1-provision-binding-'+fixtureSha+'.json')),evidence.bindingBytes);
+  console.log('sabora_h1_s66_original_delta_binding_continuity_provision_root_verified');
  }finally{rmSync(output,{recursive:true,force:true});}
 }else execute(input);
 assert.equal(ledger(),initialLedger);
@@ -770,8 +922,8 @@ for(const [name,{keyId,secretRef}] of Object.entries(signers)){
 // Docker can return PostgreSQL's log on either stream.
 const serverLog=spawnSync('docker',['logs',c],{encoding:'utf8',maxBuffer:24*1024*1024});
 assert.equal(serverLog.status,0);
-const audit=serverLog.stdout+serverLog.stderr;
-verifyNoValue(audit);
+const audit=serverLog.stdout+serverLog.stderr+logFiles('log');
+verifyNoValue(audit,'process and stderr logs');
 assert.match(audit,/statement: CREATE ROLE sabora_floor_push_login/);
 assert.match(audit,/sabora_h1_password_written:sabora_floor_push_login/);
 assert.match(audit,/sabora_h1_signer_written:h1_/);

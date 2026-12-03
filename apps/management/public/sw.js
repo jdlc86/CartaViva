@@ -91,7 +91,10 @@ self.addEventListener('notificationclick',event=>{
   const target=new URL('#comandas',SCOPE);
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   const active=windows.find(client=>inScope(new URL(client.url))&&new URL(client.url).pathname===ROOT);
-  if(active){await active.navigate(target.href);await active.focus();}
+  if(active){
+   active.postMessage({type:'sabora-floor-notification-opened'});
+   await active.focus();
+  }
   else await self.clients.openWindow(target.href);
  })());
 });

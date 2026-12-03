@@ -1,5 +1,7 @@
 # S48 / S46 — automatización del preflight DBA sin secretos en GitHub Actions
 
+> **Histórico desde S63:** el plan manual S46 se retira del código; usar el plan H1 incluido en la CI PG17 y V2, no ejecutar comandos históricos de este documento. El observador de catálogo vacío sigue siendo específico de genesis; RESTAURANTE ya tiene 118/118 migraciones. Ver [único recorrido V2](SABORA_S58_RELEASE_V2_RUNBOOK.md#s63--procedimiento-sql-normalizado).
+
 > El [recorrido único V2, candidato S58](SABORA_S58_RELEASE_V2_RUNBOOK.md) reúne las puertas aplicables al delta H1 y el cotejo offline de ledgers. El incidente R4 y la admisión DBA siguen abiertos.
 
 > **S51 (24-11-2026, decisión de diseño aprobada; pendiente de integración del PR #87):** [V2 §8](../architecture/SABORA_SIMPLIFIED_DEPLOYMENT_V2.md) sustituye la condición de ejecutor externo por un proceso temporal Linux de Sabora dentro del VPS existente, sin root, Docker ni recursos ajenos. Para genesis se admite excepcionalmente la credencial DBA RESTAURANTE en transacción READ ONLY, con custodia efímera, nunca Actions ni runtime. Se conserva verify-full y SHA exacto; no autoriza instalación ni SQL. El candidato `observe` exige ámbito Sabora, `/srv/sabora/` y directorio privado bajo `/var/lib/sabora-release/`, guarda original y resumen 0600. Las secciones off-host y firma de abajo son históricas una vez integrada la decisión. La custodia, exclusión DDL y autorización de migración siguen pendientes.

@@ -13,6 +13,7 @@ import {verifyGenesisSqlResult} from './sabora-release-sql-genesis.mjs';
 import {assertSaboraExecutor,validateTransport,loadPrivateFile,writePrivateReceipt,runReviewedGit,PROJECT_ID,REPO} from '../ci/sabora-s46-dba-readonly.mjs';
 import {describeHistoricalS51SqlContract} from '../../apps/api/src/m2-runtime-identity-inventory.mjs';
 import {H1_EVIDENCE_SOURCE_SHA,readH1Cv005Admission} from './sabora-s55-h1-cv005-admission.mjs';
+import {H1_RUNTIME_ROLES,H1_RUNTIME_CATALOG_SQL} from './sabora-s55-h1-runtime-provision.mjs';
 const stop=reason=>{throw Error('sabora_h1_delta_stop:'+reason);};
 const jsonSql=value=>"pg_catalog.convert_from(pg_catalog.decode('"+Buffer.from(JSON.stringify(value),'utf8').toString('base64')+"','base64'),'UTF8')::jsonb";
 const table='sabora_migration_meta.applied_h1_delta';
@@ -71,7 +72,7 @@ const NOLOGIN_ROLES=[
  'sabora_staff_invitation_dispatch_fn_owner','sabora_floor_push_fn_owner'
 ];
 const HISTORICAL_CAPABILITIES=describeHistoricalS51SqlContract().filter(s=>s.poolPath!=='staff.pool').map(s=>s.capabilityRole);
-function loginAdmissionSql({logins,grantor,capabilities}={}){
+function loginAdmissionSql({logins,grantor,capabilities}={},provisioned=false){
  if(!Array.isArray(logins)||logins.length!==23||new Set(logins).size!==23||
   logins.some(name=>typeof name!=='string'||!/^sabora_[a-z0-9_]{1,56}$/.test(name)||
    name.endsWith('_owner')||NOLOGIN_ROLES.includes(name))||
@@ -81,8 +82,10 @@ function loginAdmissionSql({logins,grantor,capabilities}={}){
    !HISTORICAL_CAPABILITIES.includes(s.role)||!NOLOGIN_ROLES.includes(s.role))||
   grantor?.oid!==10||typeof grantor.name!=='string'||!/^[a-z][a-z0-9_]{0,62}$/.test(grantor.name))
   stop('cv005_admission_evidence_required');
+ const expectedLogins=provisioned?[...logins,...H1_RUNTIME_ROLES.map(s=>s.login)].sort():logins;
+ if(new Set(expectedLogins).size!==expectedLogins.length)stop('cv005_admission_evidence_required');
  return `CREATE TEMP TABLE sabora_h1_cv005_policy ON COMMIT PRESERVE ROWS AS SELECT
- ${jsonSql(logins)} AS logins,${jsonSql(NOLOGIN_ROLES)} AS nologins,${jsonSql(capabilities)} AS capabilities,
+ ${jsonSql(expectedLogins)} AS logins,${jsonSql(NOLOGIN_ROLES)} AS nologins,${jsonSql(capabilities)} AS capabilities,
  ${grantor.oid}::oid AS grantor_oid,(${jsonSql(grantor.name)} #>> '{}') AS grantor_name;
 CREATE TEMP TABLE sabora_h1_existing_logins ON COMMIT PRESERVE ROWS AS
  SELECT oid,rolname FROM pg_catalog.pg_roles WHERE left(rolname,7)='sabora_' AND rolcanlogin;
@@ -308,6 +311,24 @@ function reviewedTransactions(root,{manifest=buildMigrationManifest(root),readSq
 }
 export function verifyH1DeltaSqlFiles(root){
  reviewedTransactions(root);
+}
+export function buildH1ContinuityCatalogGuard(root,{admission,provisioned=false}={}){
+ const {genesisRows}=reviewedTransactions(root);
+ return `DO $s66_lock$ BEGIN
+ IF NOT pg_catalog.pg_try_advisory_xact_lock(513046,1)
+  THEN RAISE EXCEPTION 'sabora_h1_continuity_concurrent'; END IF;
+END; $s66_lock$;
+`+guard(genesisRows)+checkPrefix(H1_DELTA_ENTRIES.length)+loginAdmissionSql(admission,provisioned)+
+ H1_DELTA_CV005_SQL+privateTableBoundary(H1_DELTA_ENTRIES.length)+catalogBoundary(H1_DELTA_ENTRIES.length)+
+ (provisioned?H1_RUNTIME_CATALOG_SQL:'')+`
+DO $s66_catalog$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid='${table}'::regclass
+   AND pg_catalog.pg_get_userbyid(relowner)=session_user)
+ OR (SELECT count(*)=89 AND bool_and(c.relrowsecurity AND c.relforcerowsecurity)
+     FROM pg_catalog.pg_class c WHERE c.relnamespace='sabora'::regnamespace AND c.relkind='r') IS DISTINCT FROM TRUE
+ THEN RAISE EXCEPTION 'sabora_h1_continuity_catalog'; END IF;
+END; $s66_catalog$;
+`;
 }
 export function planH1Delta(root,sha){
  if(!/^[a-f0-9]{40}$/.test(sha??'')||

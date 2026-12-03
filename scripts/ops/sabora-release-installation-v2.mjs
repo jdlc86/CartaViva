@@ -104,6 +104,13 @@ export function verifyControllerInstallationV2({environment='production'}={}){
   'reservationSha256','runtimeEnvSha256','mountHashes','tls','alert','quotaBytes','sqlGenesisSha256'];
  if(Object.hasOwn(config,'sqlGenesisBinding'))required.push('sqlGenesisBinding');
  if(Object.hasOwn(config,'sqlDelta')){required.push('sqlDelta');assertH1DeltaBinding(config.sqlDelta);}
+ if(Object.hasOwn(config,'h1Continuity')){
+  required.push('h1Continuity');
+  if(!exactKeys(config.h1Continuity,['sha256','provisionBindingSha256'])||
+   !Object.values(config.h1Continuity).every(HASH)||!config.sqlDelta||!config.sqlGenesisBinding||
+   config.sqlGenesisBinding.releaseSha!==installation.sourceSha)
+   stop('h1_continuity_installation');
+ }
  if(!exactKeys(config,required)||config.schema!=='sabora-controller-config/v2'||
   config.environment!==environment||
   !exactKeys(config.compose,['operational','web'])||

@@ -24,6 +24,7 @@ import {releaseProcessFailureKind} from '../ops/sabora-release-process.mjs';
 import {inspectDockerSaveArchive} from '../ops/sabora-release-image-archive.mjs';
 import {immutableComposeOverride,validateClosedCompose,RELEASE_USERS} from '../ops/sabora-release-compose-policy.mjs';
 import {LAB_ENVIRONMENT,labAuthority,signedLabDocument,labHash,keyIdentity,materialLabDossiers} from './sabora-release-lab-fixtures.mjs';
+import {fixtureH1Continuity} from './sabora-s55-h1-r8-fixture.mjs';
 if(process.platform!=='linux'||process.getuid()!==0||process.env.GITHUB_ACTIONS!=='true'||process.env.CI!=='true'||
  process.env.SABORA_DISPOSABLE_RELEASE_LAB!=='explicitly-authorized-ci')throw Error('sabora_lab_stop:disposable_runner_required');
 const sourceSha=process.env.GITHUB_SHA,runId=process.env.GITHUB_RUN_ID,repo=process.cwd();
@@ -241,7 +242,7 @@ try{
  installPayload={schema:'sabora-controller-installation/v1',repository:SABORA_RELEASE_SCOPE.repository,sourceSha,environment:LAB_ENVIRONMENT,artifactSha256:hashFile(P.code+'/artifact.json'),configurationSha256:'',nodeSha256:hashFile(P.root+'/bin/node'),launcherHashes:Object.fromEntries(['root-entry','ssh-entry'].map(name=>[name,hashFile(P.root+'/bin/'+name)])),toolHashes:Object.fromEntries(Object.entries(CONTROLLER_TOOLS).map(([k,path])=>[k,hashFile(realpathSync(path))])),approvedAt:new Date().toISOString()};signedInstall();
  const production=run(P.root+'/bin/node',[P.code+'/scripts/ops/sabora-release-root-entry.mjs'],{allowFailure:true});assert.notEqual(production.status,0);assert.match(production.stderr,/v2_installation_manifest_invalid/);ok('v1-lab-installation-rejected-by-v2-production-entry');
  const bundles=[];
- for(const [index,sha] of [sourceSha,sha256(sourceSha+':release-B').slice(0,40),sha256(sourceSha+':release-C').slice(0,40)].entries()){
+ for(const [index,sha] of [sha256(sourceSha+':release-A').slice(0,40),sha256(sourceSha+':release-B').slice(0,40),sourceSha].entries()){
   const dir=work+'/bundle-'+index,context=work+'/context-'+index;mkdirSync(dir,{mode:0o700});mkdirSync(context,{mode:0o700});
   put(context+'/Dockerfile','FROM node:22-alpine\nWORKDIR /app\nRUN addgroup -S -g 10002 sabora && adduser -S -u 10002 -G sabora sabora && addgroup -S -g 10003 sabora-egress && adduser -S -u 10003 -G sabora-egress sabora-egress\nCOPY --chown=sabora:sabora src ./src\nRUN chmod -R a+rX /app/src\nUSER sabora\nEXPOSE 4100\nCMD ["node","src/server.mjs"]\nLABEL io.sabora.lab.release="'+sha+'"\n');
   // Exercise the real bind paths and effective identities at service startup.
@@ -516,7 +517,8 @@ for(const [attempt,patch] of [
 }
 // Exercise the H1 delta admission on the same real controller transport.
 // Both SQL receipts are explicit fixtures, not operational DBA evidence.
-const activationWithH1={...validActivation,features:{ownership:true,communications:true,waiterCalls:true,
+const rootSubjectId='12345678-1234-4123-8123-123456789abc';
+const activationWithH1={...validActivation,staffIdentity:{rootUserId:rootSubjectId},features:{ownership:true,communications:true,waiterCalls:true,
  staffDirectory:true,staffIdentity:true,floorPush:true,tableChangeWindow:true,groupedDispatchWithoutStripe:true}};
 put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
 const deltaRuntimeConfig={...reboundConfig,mountHashes:{...reboundConfig.mountHashes,manifest:hashFile(activationPath)}};
@@ -554,7 +556,37 @@ const configuredH1=deltaConfig(deltaFixture);
 installConfig({...configuredH1,mountHashes:{...configuredH1.mountHashes,manifest:hashFile(activationPath)}});
 await deniedV2('v2-h1-delta-with-incomplete-profile',c,'deploy',28,/v2_h1_runtime_profile_incomplete/);
 put(activationPath,JSON.stringify(activationWithH1)+'\n',0o640);
-installConfig(configuredH1);
+unlinkSync(deltaPath);
+const originalDelta={...deltaFixture,releaseSha:b.sha},deltaBytes=resultBytes(originalDelta);
+const originalDeltaPath=join(P.evidence,'sql-h1-delta-'+b.sha+'.json');
+const continuityPath=join(P.evidence,'h1-release-continuity-'+c.sha+'.json');
+const continuity=fixtureH1Continuity({sourceSha:b.sha,targetSha:c.sha,rootSubjectId,deltaBytes,
+ provisionBindingSha256:labHash('approved-private-binding'),expected:v2Expected,
+ genesis:{sqlSourceSha:a.sha,sqlResultSha256:binding.sqlResultSha256,catalogSha256:v2Expected.initialCatalogSha256,
+  migrationTreeSha256:v2Expected.migrationTreeSha256,appliedLedgerSha256:v2Expected.appliedLedgerSha256}});
+const continuedConfig=bytes=>({...deltaConfig(originalDelta),h1Continuity:{
+ sha256:sha256(bytes),provisionBindingSha256:continuity.provisionBindingSha256}});
+const continuityBytes=resultBytes(continuity);
+installConfig(continuedConfig(continuityBytes));
+await deniedV2('v2-h1-continuity-missing',c,'deploy',29,/h1_continuity_missing/);
+put(continuityPath,continuityBytes);
+await deniedV2('v2-h1-continuity-original-delta-missing',c,'deploy',30,/v2_h1_delta_result_missing/);
+put(originalDeltaPath,deltaBytes);
+for(const [attempt,patch,error] of [
+ [31,{targetSha:b.sha},/h1_continuity_scope/],
+ [32,{provisionBindingSha256:labHash('other-binding')},/h1_continuity_provision_binding/],
+ [33,{rootSubjectSha256:labHash('other-subject')},/h1_continuity_subject/],
+ [34,{databaseTlsIdentitySha256:labHash('other-tls')},/h1_continuity_evidence/]
+]){
+ const bytes=resultBytes({...continuity,...patch});
+ put(continuityPath,bytes);
+ installConfig(continuedConfig(bytes));
+ await deniedV2('v2-h1-continuity-rejected-'+attempt,c,'deploy',attempt,error);
+}
+installConfig(continuedConfig(continuityBytes));
+await deniedV2('v2-h1-continuity-tampered',c,'deploy',35,/h1_continuity_digest/);
+put(continuityPath,continuityBytes);
+await deniedV2('v2-h1-continuity-requires-installed-sha',b,'deploy',36,/h1_continuity_installation/);
 assert.equal(existsSync(genesisMarker),false);
 
 const v2Deploy=v2Authorize(c,'deploy',1,902),v2DeployCommand=v2Command(v2Deploy,c,'deploy');
@@ -587,11 +619,17 @@ try{
  assert.equal(result.details.genesis.realUsersAllowed,false);
  assert.equal(result.details.genesis.delta.count,15);
  assert.equal(result.details.genesis.delta.appliedLedgerSha256,H1_DELTA_LEDGER_SHA256);
- assert.equal(result.details.genesis.delta.resultSha256,hashFile(deltaPath));
- assert.equal(parse(genesisMarker).sqlDeltaResultSha256,hashFile(deltaPath));
+ assert.equal(result.details.genesis.delta.resultSha256,hashFile(originalDeltaPath));
+ assert.equal(result.details.genesis.deltaSourceSha,b.sha);
+ assert.equal(result.details.genesis.continuitySha256,sha256(continuityBytes));
+ assert.equal(parse(genesisMarker).sqlDeltaResultSha256,hashFile(originalDeltaPath));
+ assert.equal(parse(genesisMarker).h1ContinuitySha256,sha256(continuityBytes));
+ assert.deepEqual(readFileSync(originalDeltaPath),deltaBytes);
+ assert.equal(existsSync(deltaPath),false);
  assert.equal(parse(genesisMarker).authorizationId,v2Deploy.authorizationId);
  assert.notEqual(snapshot(),v2Before);sentinel();
  ok('v2-real-ssh-sql-bound-fictitious-genesis-and-sentinel');
+ ok('v2-h1-original-receipts-with-one-approved-continuity');
  ok('v2-direct-ssh-without-gateway-and-durable-receipt');
  await denied('v2-one-use-replay-denied',c,
   {command:v2DeployCommand,body:{operation:'deploy'}},v2Transmit(c,v2Deploy));

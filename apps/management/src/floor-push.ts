@@ -6,6 +6,11 @@ export function supportsFloorPush(){
  return window.isSecureContext&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
 }
 
+export function isFloorNotificationOpen(event:MessageEvent){
+ const currentWorker=navigator.serviceWorker?.controller;
+ return Boolean(currentWorker&&event.source===currentWorker&&event.data?.type==='sabora-floor-notification-opened');
+}
+
 export async function readFloorPushKey(send:typeof fetch){
  const response=await send(PATH,{cache:'no-store'});
  const {publicKey}=response.ok?await response.json():{};

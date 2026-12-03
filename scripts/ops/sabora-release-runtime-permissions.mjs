@@ -5,7 +5,7 @@ import {lstatSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {protectedBytes,trustedDirectory,sha256,exactKeys,releaseStop as stop} from './sabora-release-protected-store.mjs';
 import {RELEASE_MOUNTS,RELEASE_USERS} from './sabora-release-compose-policy.mjs';
-import {assertH1DeltaSelection} from './sabora-release-sql-delta.mjs';
+import {assertH1ContinuitySubject,assertH1DeltaSelection} from './sabora-release-sql-delta.mjs';
 const hash=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)&&!/^0+$/.test(v);
 const apiGid=Number(RELEASE_USERS.api.split(':')[1]),webGid=Number(RELEASE_USERS.web.split(':')[1]);
 const bits=n=>['r','w','x'].map((char,i)=>n&(4>>i)?char:'-').join('');
@@ -39,7 +39,7 @@ function file(path,options,run,maxBytes){
   stop('runtime_file_changed');
  return bytes;
 }
-export function verifyRuntimeMounts(config,run,{requireGenesis=false}={}){
+export function verifyRuntimeMounts(config,run,{requireGenesis=false,rootSubjectSha256}={}){
  const h=config.mountHashes;
  if(!exactKeys(h,['manifest','egress','secrets'])||!hash(h.manifest)||!hash(h.egress)||
   !h.secrets||typeof h.secrets!=='object'||Array.isArray(h.secrets)||
@@ -68,6 +68,7 @@ export function verifyRuntimeMounts(config,run,{requireGenesis=false}={}){
      evidence?.twoPwasValidated!==false||evidence?.operationalBootstrapVerified!==false)
    stop('runtime_genesis_scope_invalid');
   assertH1DeltaSelection(manifest,config.sqlDelta);
+  if(rootSubjectSha256!==undefined)assertH1ContinuitySubject(manifest.staffIdentity?.rootUserId,rootSubjectSha256);
  }
  for(const name of names)if(sha256(file(join(RELEASE_MOUNTS.secrets,name),{gid:apiGid,mode:0o640},run,16384))!==h.secrets[name])stop('secret_changed');
  // Both API and egress receive the same nonsecret destination policy as an

@@ -2,6 +2,8 @@
 
 **Decisión de ingeniería.** Es viable separar el núcleo de migración de la ubicación, las credenciales y la identidad de la persona que aprueba. Recomendación: un plan inmutable y una ejecución acotada por solicitud, con una identidad técnica de PostgreSQL y comprobaciones automáticas. La viabilidad de esa identidad en Supabase administrado y la de su canal de ejecución material quedan por acreditar. Propuesta normativa pendiente de decisión del propietario y revisión independiente. [Mandato S60](https://github.com/jdlc86/CartaViva/issues/97#issuecomment-7315668147) · [V2 vigente](SABORA_SIMPLIFIED_DEPLOYMENT_V2.md) · [CV005](../security/SABORA_CV005_PG17_DBA_OWNER_AUTHORITY_DECISION_2026-11-12.md).
 
+> **Estado posterior S63:** núcleo transaccional integrado y empleado con éxito por el adaptador histórico H1 en RESTAURANTE (118/118). La propuesta alternativa de ubicación/identidad no se implanta como recorrido operativo: se normaliza el mecanismo probado bajo [V2 §15](SABORA_SIMPLIFIED_DEPLOYMENT_V2.md#15-decisión-s63--estándar-de-migraciones-verificado-y-único-01-12-2026). Los apartados de propuesta, riesgos y dictamen original siguientes se conservan como antecedentes y requisitos de evaluación de un lote futuro, no como otro runbook ni como NO-GO del delta ya completado. [Acta material](https://github.com/jdlc86/CartaViva/issues/97#issuecomment-7318434919).
+
 ## Contrato de la operación
 
 | Etapa | Control y responsable | Evidencia y STOP |

@@ -25,11 +25,13 @@ export function createRealReleaseDriver({installation,ledger,receipt,revalidate,
  const {config,reservation,environment}=installation;
  const v2=installation.installationSchema==='sabora-controller-installation/v2';
  if(v2&&receipt.schema!=='sabora-release-authorization-receipt/v2')stop('v2_authorization_required');
+ if(v2&&config.h1Continuity&&receipt.releaseSha!==installation.sourceSha)
+  stop('h1_continuity_installation');
  const genesis=v2?createV2GenesisGate({config,receipt,ledger,paths:P}):null;
  let current,composeArgs,composeView;
  const readEvidence=()=>Object.fromEntries(EVIDENCE_KEYS.map(key=>[key,protectedBytes(join(P.evidence,receipt.evidence[key]+'.json'),{privateFile:true})]));
  const evidence=()=>{if(v2){
-   genesis.verify();checkMounts();return [];
+   checkMounts(genesis.verify().rootSubjectSha256);return [];
   }
   const documents=readEvidence(),history=ledger.readHistory();
   const firstActivation=history.activeReleaseSha===null&&Array.isArray(history.versions)&&history.versions.length===0;
@@ -38,7 +40,9 @@ export function createRealReleaseDriver({installation,ledger,receipt,revalidate,
  const isolation=()=>{evidence();const witness=inspectLocalIsolation({run,policy:config.networkPolicy,reservation,now:Date.now()});
   if(ledger.readHistory().activeReleaseSha)assertLiveSaboraIsolation(witness,Date.now(),'running');return witness;};
  const json=(args,options)=>{const result=run('docker',args,options);return result.missing?null:JSON.parse(result.stdout);};
- function checkMounts(){verifyRuntimeMounts(config,run,{requireGenesis:v2});verifyTlsMaterial(config.tls);}
+ function checkMounts(rootSubjectSha256){
+  verifyRuntimeMounts(config,run,{requireGenesis:v2,rootSubjectSha256});verifyTlsMaterial(config.tls);
+ }
  const retained=sha=>{
   if(!/^[0-9a-f]{40}$/.test(sha))stop('retained_sha_invalid');
   const entry=readJson(join(P.state,'retained-'+sha+'.json'));
