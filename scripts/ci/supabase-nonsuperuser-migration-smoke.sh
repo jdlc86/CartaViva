@@ -601,7 +601,7 @@ import {join} from 'node:path';
 import {preflightStaffRestrictedIdentity} from './apps/api/src/staff-durable-admin-identity-preflight.mjs';
 import {preflightStaffDirectoryIdentity} from './apps/api/src/staff-directory-identity-preflight.mjs';
 import {H1_RUNTIME_ROLES,prepareH1RuntimeMaterial,h1SqlSecretRefs,buildH1RuntimeProvisionPlan,
- renderH1RuntimeProvisionStdin} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
+ renderH1RuntimeProvisionStdin,H1_R6_FIRST_TEST_ACCEPTANCE} from './scripts/ops/sabora-s55-h1-runtime-provision.mjs';
 import {executeH1ProvisionOnce,readH1PrivateStage,writeH1PrivateStage,readH1ReleaseEvidence,verifyH1ReleaseEvidence,verifyH1ProvisionResult}
  from './scripts/ops/sabora-s55-h1-runtime-private.mjs';
 import {createInitialRootGrant,buildInitialRootGrantSql,readInitialRootGrantResult} from './scripts/ops/sabora-s55-root-bootstrap.mjs';
@@ -734,17 +734,25 @@ async function checkR6CsvProfile(){
   verifyNoValue(observedCsv,'observed CSV');
   assert.ok(!/CREATE ROLE sabora_floor_push_login|sabora_h1_password_written:sabora_floor_push_login/.test(observedCsv),
    'observed profile must stop before role writes and Bind');
-  sql('postgres',`ALTER ROLE ${dba} IN DATABASE ${database} SET log_parameter_max_length=0;
-   ALTER ROLE ${dba} IN DATABASE ${database} SET auto_explain.log_min_duration=-1;`);
-  assert.equal(profile(),'csvlog|default|0|-1|0|all|top|on');
+  // The actual S68 builder must also reject the unsafe broad all-statements
+  // logging profile, even with owner acceptance. Do not patch its SQL guard.
+  assert.throws(()=>buildH1RuntimeProvisionPlan(inventory,secrets,undefined,{logCustody:'unapproved'}),/provision_invalid/);
+  const candidate=buildH1RuntimeProvisionPlan(inventory,secrets,undefined,{logCustody:H1_R6_FIRST_TEST_ACCEPTANCE});
+  rememberBindings(candidate);
+  reject(run(dba,renderH1RuntimeProvisionStdin(candidate),database),'sabora_h1_provision_log_policy_denied',database);
+  sql('postgres',`ALTER ROLE ${dba} IN DATABASE ${database} SET log_statement='ddl';
+   ALTER ROLE ${dba} IN DATABASE ${database} SET auto_explain.log_nested_statements=off;
+   ALTER ROLE ${dba} IN DATABASE ${database} SET auto_explain.log_analyze=off;`);
+  assert.equal(profile(),'csvlog|default|-1|10s|0|ddl|top|on');
+  reject(run(dba,input,database),'sabora_h1_provision_log_policy_denied',database);
   const csvPlan=source=>{
-   const before=source.before
-    .replace("current_setting('log_destination') <> 'stderr'","current_setting('log_destination') <> 'csvlog'")
-    .replace("current_setting('log_error_verbosity') <> 'terse'","current_setting('log_error_verbosity') <> 'default'");
-   assert.notEqual(before,source.before);
-   return {...source,before};
+   assert.ok(source.before.startsWith(plan.before));
+   return {...candidate,before:candidate.before+source.before.slice(plan.before.length)};
   };
-  const candidate=csvPlan(plan);
+  // Sampled or timed statements must still be rejected before Bind.
+  sql('postgres',`ALTER ROLE ${dba} IN DATABASE ${database} SET log_min_duration_statement=0;`);
+  reject(run(dba,renderH1RuntimeProvisionStdin(candidate),database),'sabora_h1_provision_log_policy_denied',database);
+  sql('postgres',`ALTER ROLE ${dba} IN DATABASE ${database} SET log_min_duration_statement=-1;`);
   reject(run(dba,renderH1RuntimeProvisionStdin(csvPlan(missingRole)),database),'sabora_h1_password_write_failed',database);
   reject(run(dba,renderH1RuntimeProvisionStdin(csvPlan(brokenSigner)),database),'sabora_h1_signer_write_failed',database);
   const delayedSigner={...brokenSigner,before:brokenSigner.before
@@ -759,7 +767,7 @@ async function checkR6CsvProfile(){
   const rolledBack={...candidate,after:candidate.after.replace('COMMIT;','ROLLBACK;')};
   const output=mkdtempSync(join(tmpdir(),'sabora-ci-r6-'));
   try{
-   const record={releaseSha:fixtureDestinationSha,evidenceSourceSha:H1_EVIDENCE_SOURCE_SHA};
+   const record={releaseSha:fixtureDestinationSha,evidenceSourceSha:H1_EVIDENCE_SOURCE_SHA,logCustody:H1_R6_FIRST_TEST_ACCEPTANCE};
    const stdin=renderH1RuntimeProvisionStdin(rolledBack);
    assert.throws(()=>executeH1ProvisionOnce({output,record,stdin,execute:script=>{
     const result=run(dba,script,database);
@@ -784,7 +792,7 @@ async function checkR6CsvProfile(){
   'sabora_h1_signer_write_failed','sabora_ci_r6_timeout_probe','bind message supplies 2 parameters'])
   assert.ok(csv.includes(marker),'CSV fixture is missing an expected audit or failure marker: '+marker);
  assert.ok(!/,fixture_hmac_error,|,"fixture_hmac_error",/.test(csv),'nested diagnostic escaped sanitization');
- console.log('sabora_r6_csv_default_synthetic_bind_context_audit_rollback_verified');
+ console.log('sabora_s68_hosted_profile_synthetic_bind_context_audit_rollback_verified');
 }
 await checkR6CsvProfile();
 
