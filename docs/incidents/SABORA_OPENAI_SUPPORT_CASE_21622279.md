@@ -1,7 +1,7 @@
 # Expediente de incidencia y seguimiento — OpenAI Support #21622279
 
 **Proyecto:** CartaViva / Sabora · **Repositorio:** jdlc86/CartaViva  
-**Corte documental:** 16-12-2026 (Europe/Madrid) · **Estado:** ABIERTO, causa no determinada, remisión técnica no verificada.  
+**Corte documental:** 22-12-2026 (Europe/Madrid) · **Estado:** ABIERTO, causa no determinada, remisión técnica no verificada.  
 **Responsable de seguimiento:** propietario del proyecto; próxima sesión que reciba una comunicación de soporte.  
 **Naturaleza:** documento de continuidad e incidencia, NO normativa de producto, NO autorización de ejecución. La normativa y los recibos de GitHub prevalecen para las decisiones técnicas.  
 **Tablero operativo:** [Issue #97 / hoja viva](https://github.com/jdlc86/CartaViva/issues/97#issuecomment-7377363666).  
@@ -11,7 +11,7 @@
 
 Se investigan cuatro sucesos relacionados, pero no equivalentes: (A) rechazo de ejecución SQL SSH del 30-11; (B) rechazo de entrega de una credencial temporal del 01-12; (C) negativas posteriores del asistente a invocar la operación o sondas; (D) publicación Cloudflare Worker rechazada por el conector el 02-12. Las operaciones se referían a infraestructura propia, con autorización de propietario y procedimientos de custodia. Esto no demuestra admisión de una llamada específica por la plataforma.
 
-La investigación de OpenAI no ha determinado la causa, no ha confirmado falsos positivos ni la compatibilidad de las acciones concretas. En su última respuesta, soporte dice que encontró el anuncio de escalado del 09-12, pero no pudo verificar que el equipo especializado lo recibiera ni emitiera conclusiones. Recomienda usar flujos administrativos propios autorizados y ya existentes, independientes de las integraciones bloqueadas, previa comprobación directa de que los cambios no estén aplicados. **Es una orientación para la administración independiente del propietario, no un desbloqueo, una excepción de seguridad ni una reparación de las integraciones.**
+La investigación de OpenAI no ha determinado la causa, no ha confirmado falsos positivos ni la compatibilidad de las acciones concretas. En C07 y en el original en inglés incorporado en C08, soporte dice que encontró el anuncio de escalado del 09-12, pero no pudo verificar que el equipo especializado lo recibiera ni emitiera conclusiones. Recomienda usar flujos administrativos propios autorizados y ya existentes, independientes de las integraciones bloqueadas, previa comprobación directa de que los cambios no estén aplicados. **Es una orientación para la administración independiente del propietario, no un desbloqueo, una excepción de seguridad ni una reparación de las integraciones.**
 
 La incidencia de soporte permanece abierta; la operación de H1 continúa sin resultado material acreditado en las actas disponibles. Las migraciones estructurales 118/118 y la publicación del Worker ya se completaron en sus respectivos procedimientos autorizados. No confundir la investigación de los fallos históricos con trabajo operativo todavía pendiente. No repetirlos.
 
@@ -39,7 +39,7 @@ Comprobación independiente en S72: conexión ChatGPT → Gateway → VPS y coma
 
 ## 3. Histórico de comunicaciones de soporte y del propietario
 
-**Proveniencia:** correos y respuestas de soporte aportados por el propietario en las conversaciones de CartaViva. No se ha consultado un buzón ni se dispone de una exportación completa con cabeceras. Se conserva el contenido sustantivo en español, los extractos literales decisivos y los mensajes enviados cuya existencia se acredita por los hilos pegados. Las respuestas AI anteriores se identifican como tales. Se omiten enlaces de seguimiento de correo, datos privados de conversación, duplicados ingleses y credenciales. Las fechas sin cabecera se indican como fecha de comunicación al proyecto o intervalo, no como fecha exacta de emisión. Los borradores del asistente no constituyen prueba de envío.
+**Proveniencia:** correos y respuestas de soporte aportados por el propietario en las conversaciones de CartaViva. No se ha consultado un buzón ni se dispone de una exportación completa con cabeceras. C08 conserva excepcionalmente el original en inglés aportado el 22-12 por el propietario. Se conserva el contenido sustantivo en español, los extractos literales decisivos y los mensajes enviados cuya existencia se acredita por los hilos pegados. Las respuestas AI anteriores se identifican como tales. Se omiten enlaces de seguimiento de correo, datos privados de conversación, duplicados ingleses y credenciales. Las fechas sin cabecera se indican como fecha de comunicación al proyecto o intervalo, no como fecha exacta de emisión. Los borradores del asistente no constituyen prueba de envío.
 
 ### C01 · 03–04 de diciembre: intercambios con soporte asistido por IA
 
@@ -108,6 +108,20 @@ Transcripción sustantiva facilitada por el propietario (se omite únicamente el
 
 **Último borrador de respuesta preparado para el propietario (envío no acreditado):** agradece la orientación independiente, solicita confirmación efectiva de la remisión técnica, investigación de posibles falsos positivos, capacidades/limitaciones de integraciones y resolución; mantiene caso abierto. No reenviar pruebas por rutina.
 
+### C08 · 22-12-2026 (incorporación al expediente; fecha de emisión no incluida): OpenAI Support, texto original en inglés
+
+El propietario comunica una nueva actualización y aporta el siguiente texto en inglés (sin cabeceras ni identificador de correo). Coincide sustantivamente con la traducción ya registrada en C07; no es posible establecer si es un nuevo envío independiente o el original de la comunicación anterior.
+
+> I checked case #21622279 and found the December 9 message saying we would refer it for specialist review, but I couldn’t verify that the team received it or issued findings. I reviewed the November 30 Gateway SSH migration, the December 1 Gateway provisioning rejection, the later ChatGPT refusals, and the December 2 Cloudflare deployment separately. You reported that the migration returned no job ID and that the Worker was absent even though Cloudflare read-only calls worked. Those observations don’t establish why the actions stopped. I couldn’t verify that the affected integrations support the specific provisioning, migration, or deployment actions, or determine whether the blocks were expected or false positives. Support still needs to verify the referral and whether the records from those attempts can distinguish an unsupported action from a safety block applied in error.
+>
+> To continue executing the work without relying on the blocked integrations, use your authorized Cloudflare Workers deployment workflow for the Worker and your existing server or database administration workflow for provisioning and the reviewed PostgreSQL migration. Before running a change, verify directly in the destination that it hasn’t already been applied, and keep credentials in your own approved secret-management system. This is a separate execution path, not a fix for the integrations. You don’t need to repeat the blocked calls, change app permissions, or resend evidence. For how to verify an action’s outcome, see Troubleshooting plugins and apps in ChatGPT.
+>
+> Best, OpenAI Support
+
+**Novedad material:** ninguna frente a C07. Se conserva el original en inglés como referencia textual. La última comunicación aportada reitera que soporte debe verificar la remisión y que no puede determinar compatibilidad ni causa de los bloqueos; no certifica el estado actual de las integraciones. Estados A–F sin cambios. No atribuir al mensaje una autorización específica, una resolución o una confirmación de revisión especializada.
+
+**Seguimiento recomendado (no enviado):** pedir en el mismo hilo que se confirme la recepción efectiva de la remisión del 9 de diciembre, el estado de la investigación y, cuando estén disponibles, conclusiones separadas para cada incidente y las acciones admitidas por cada integración. Aclarar que el flujo administrativo independiente no resuelve la incidencia de los conectores. No repetir llamadas ni reenviar evidencias ya aportadas.
+
 ## 4. Estado y cuestiones pendientes
 
 | ID | Cuestión a resolver por soporte | Estado al corte / criterio de cierre |
@@ -144,7 +158,7 @@ La fuente operativa sigue siendo la [normativa V2](https://github.com/jdlc86/Car
 
 ### Plantilla para una nueva entrada de correo
 
-- ID: C08 (continuar numeración).
+- ID: C09 (continuar numeración).
 - Fecha del correo / zona: [si consta; de lo contrario, no consta].
 - Fecha de incorporación al expediente:
 - Remitente / destinatario: [soporte AI, soporte humano, propietario; sin datos privados innecesarios].
@@ -168,3 +182,5 @@ La fuente operativa sigue siendo la [normativa V2](https://github.com/jdlc86/Car
 - [Permisos de apps](https://help.openai.com/en/articles/20001495-managing-app-permissions-in-chatgpt) · referencia pública ya citada en la investigación, no diagnóstico específico.
 
 **Registro de edición:** v1, 16-12-2026. Expediente elaborado a petición del propietario a partir de actas de GitHub y comunicaciones aportadas. No se verificó el buzón original ni se incluyeron cabeceras completas. No se realizaron operaciones de infraestructura, nuevas transferencias, SQL ni despliegues.
+
+**Registro de edición:** v2, 22-12-2026. Incorporado C08 (texto original inglés aportado por el propietario); coincide sustantivamente con C07. No se conoce fecha de emisión ni se puede verificar si fue un nuevo envío. No cambia el diagnóstico ni el estado de A–F. Actualización exclusivamente documental, sin comprobaciones nuevas de infraestructura ni operaciones de despliegue.
